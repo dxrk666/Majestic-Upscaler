@@ -1,0 +1,75 @@
+cmake_minimum_required(VERSION 3.20)
+if(POLICY CMP0141)
+    cmake_policy(SET CMP0141 NEW)
+endif()
+project(Majestic_Upscaler VERSION 2.0.3 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+
+option(MAJESTIC_DEV_CAPTURE "Enable F11 raw HDR/Depth/MV frame capture for offline visual lab testing" OFF)
+
+set(UPSCALER_SOURCES
+    src/main.cpp
+    src/config.cpp
+    src/device_gate.cpp
+    src/d3d12_interop.cpp
+    src/camera_tracker.cpp
+    src/backend_taa.cpp
+    src/backend_dlss.cpp
+    src/backend_fsr3.cpp
+    src/upscaler_engine.cpp
+    src/ui_overlay.cpp
+    src/version.rc
+)
+
+if(MAJESTIC_DEV_CAPTURE)
+    list(APPEND UPSCALER_SOURCES src/frame_capture.cpp)
+endif()
+
+add_library(GTAV_Upscaler SHARED ${UPSCALER_SOURCES})
+
+if(MAJESTIC_DEV_CAPTURE)
+    target_compile_definitions(GTAV_Upscaler PRIVATE MAJESTIC_DEV_CAPTURE=1)
+endif()
+
+set_target_properties(GTAV_Upscaler PROPERTIES
+    PREFIX ""
+    SUFFIX ".addon64"
+    OUTPUT_NAME "Majestic_Upscaler"
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+)
+
+target_include_directories(GTAV_Upscaler PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/external/reshade/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui
+)
+
+target_compile_definitions(GTAV_Upscaler PRIVATE
+    WIN32_LEAN_AND_MEAN
+    NOMINMAX
+    UNICODE
+    _UNICODE
+    ImTextureID=ImU64
+)
+
+if(MSVC)
+    target_compile_options(GTAV_Upscaler PRIVATE
+        /W4 /GS /sdl /guard:cf /EHsc /MP /utf-8
+        $<$<NOT:$<CONFIG:Debug>>:/O2;/GL;/Gw>
+    )
+    target_link_options(GTAV_Upscaler PRIVATE
+        /GUARD:CF /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT /CETCOMPAT /Brepro /DEPENDENTLOADFLAG:0x800
+        $<$<NOT:$<CONFIG:Debug>>:/LTCG;/OPT:REF;/OPT:ICF>
+    )
+endif()
+
+target_link_libraries(GTAV_Upscaler PRIVATE
+    user32
+    shell32
+    ole32
+    advapi32
+    version
+)

@@ -1,0 +1,41 @@
+# Build outputs
+build/
+build_dev/
+build_verify/
+out/
+.vs/
+*.sln
+*.slnx
+*.vcxproj*
+*.user
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.log
+*.tlog
+*.lastbuildstate
+*.nativecodeanalysis.xml
+
+# Compiled add-on & runtime binaries (distributed via GitHub Releases)
+*.addon
+*.addon64
+*.dll
+*.exe
+*.zip
+release_assets/
+
+# User configs & dev captures
+Majestic_Upscaler.ini
+GTAV_Upscaler.ini
+ReShade.ini
+ReShade.log
+majestic_captures/
+captures/
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
