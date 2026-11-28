@@ -7,20 +7,20 @@
 ## Что нужно перед установкой
 
 1. **GTA V Legacy** и установленный **Majestic Launcher**.
-2. **ReShade 6.7.3 или новее** — обязательно версия **with full add-on support** *(с полной поддержкой дополнений)*.
-   - Скачать можно на официальном сайте: [reshade.me](https://reshade.me/) (кнопка **Download ReShade X.X.X with full add-on support** в самом низу списка).
-   - > **Важно:** стандартная версия ReShade *без* add-on support не загружает файлы `.addon64`!
+2. **ReShade 6** — проще всего установить **прямо внутри Majestic Launcher** *(встроенная установка ReShade в лаунчере)*.
+   - *(Если вы ставите ReShade вручную с [reshade.me](https://reshade.me/), обязательно выбирайте версию **6.7.3+ with full add-on support** — обычная версия без add-on support не загружает файлы `.addon64`!)*
 
 ---
 
-## Шаг 1 — Проверьте установку ReShade в папке Majestic
+## Шаг 1 — Установите ReShade и откройте папку графики Majestic
 
-1. Нажмите **`Win + R`**, вставьте путь ниже и нажмите **Enter**:
+1. Если **ReShade** ещё не стоит — установите его прямо через **Majestic Launcher** (в настройках / разделе модов лаунчера).
+2. Нажмите **`Win + R`**, вставьте путь ниже и нажмите **Enter**:
    ```text
    %AppData%\majestic-launcher\Multiplayer\mods\graphics\
    ```
-   *(Если у вас лаунчер установлен в другую папку — откройте настройки Majestic Launcher и посмотрите путь к папке `mods\graphics\`.)*
-2. Убедитесь, что внутри лежит **`dxgi.dll`** от **ReShade 6 Full Add-on Support** (если ReShade ещё не установлен — запустите установщик ReShade, выберите `GTA5.exe`, API **DirectX 10/11/12**, а затем перенесите созданный `dxgi.dll` в `mods\graphics\`, если Majestic Launcher требует именно эту папку).
+   *(Если у вас лаунчер установлен в другую папку — откройте настройки Majestic Launcher и перейдите в папку `mods\graphics\`.)*
+3. Убедитесь, что внутри лежит **`dxgi.dll`** от ReShade.
 
 ---
 
@@ -104,7 +104,7 @@ mods\graphics\
 ## Решение частых проблем
 
 ### Вкладка `Majestic Upscaler` вообще не появилась в ReShade
-- Проверьте, что установлен **ReShade 6.7.3+ *with full add-on support***, а не базовая версия.
+- Убедитесь, что ReShade установлен через **Majestic Launcher** (или вручную с `reshade.me` именно версии **6.7.3+ *with full add-on support***, а не базовой).
 - Откройте `ReShade.log` в папке `mods\graphics\` — там должно быть:
   `Registered add-on "Majestic Upscaler" v2.0.3.0`.
 

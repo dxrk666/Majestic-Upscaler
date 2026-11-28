@@ -45,8 +45,9 @@
 
 > Подробная пошаговая инструкция с разбором всех настроек и решением проблем: [**docs/INSTALL_MAJESTIC_RU.md**](docs/INSTALL_MAJESTIC_RU.md)
 
-### Шаг 1 — ReShade 6 с поддержкой аддонов
-Убедитесь, что у вас установлен **ReShade 6.7.3+ (версия с полной поддержкой add-on / *with full add-on support*)** с [reshade.me](https://reshade.me/). Обычная сборка ReShade блокирует `.addon64` модули.
+### Шаг 1 — Включите ReShade в Majestic Launcher
+Установите **ReShade** прямо внутри **Majestic Launcher** *(встроенная установка графики в лаунчере)* — скачивать его вручную не обязательно.
+*(Если ставите ReShade отдельно с [reshade.me](https://reshade.me/) — выбирайте версию **6.7.3+ with full add-on support**, обычная сборка без add-on support блокирует `.addon64`.)*
 
 ### Шаг 2 — Скачайте готовый пакет
 Откройте [**Releases → v2.0.3**](https://github.com/dxrk666/Majestic-Upscaler/releases/latest) и скачайте:
