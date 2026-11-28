@@ -2,7 +2,7 @@
 
 # Majestic Upscaler
 
-### Эталонный ReShade 6 аддон: NVIDIA DLSS · AMD FSR 3.1 · Reference TAA для GTA V Legacy & Majestic RP
+### ReShade 6 аддон: NVIDIA DLSS · AMD FSR 3.1 · TAA для GTA V Legacy & Majestic RP
 
 [![Version](https://img.shields.io/badge/release-v2.0.3-E81C5A?style=for-the-badge)](https://github.com/dxrk666/Majestic-Upscaler/releases/latest)
 [![Platform](https://img.shields.io/badge/GTA%20V%20Legacy-D3D11%20x64-1D2230?style=for-the-badge)](https://github.com/dxrk666/Majestic-Upscaler)
@@ -86,7 +86,7 @@ mods\graphics\
 
 ### Шаг 5 — Откройте меню в игре
 Нажмите **`Home`** (открыть ReShade) → перейдите на вкладку **`Majestic Upscaler`**.
-По умолчанию уже выставлены эталонные настройки (`DLSS Preset K`, `AdaptiveExp`, `HDR LED Guard`, `3D Motion Vectors`).
+По умолчанию уже выставлены оптимальные настройки (`DLSS Preset K`, `AdaptiveExp`, `HDR LED Guard`, `3D Motion Vectors`).
 
 > **Совет для ноутбуков RTX (3050 / 4050 / 4060)**: если нужен максимальный FPS, выберите профиль **`Макс FPS`** или переключите пресет DLSS на **`E (CNN)`** — он почти вдвое легче для GPU, чем Transformer (`K`), и даёт заметный прирост кадров.
 
@@ -96,7 +96,7 @@ mods\graphics\
 
 | Профиль | Режим DLSS | Резкость | LOD Bias | Для чего |
 |---|---|---|---|---|
-| **Кино** *(эталон)* | `Preset K` (Transformer) | `0.15` | `0.00` | Максимальная стабильность линий, проводов, заборов и LED-дисков |
+| **Кино** *(качество)* | `Preset K` (Transformer) | `0.15` | `0.00` | Максимальная стабильность линий, проводов, заборов и LED-дисков |
 | **Баланс** *(чёткость)* | `Preset K` (Transformer) | `0.22` | `-0.25` | Повышенная чёткость текстур, отлично с `Frame Scaling 0.833 / 0.750` |
 | **Ночь** *(дождь)* | `Preset K` (Transformer) | `0.10` | `0.00` | Усиленная защита от мерцания мокрого асфальта и ночных отражений |
 | **Макс FPS** *(быстрый)* | `Preset E` (CNN) | `0.00` | `-0.35` | Минимальная нагрузка на GPU (~1.0 мс на RTX 4050 Laptop) |
@@ -139,7 +139,7 @@ cmake --build build --config Release
 <details>
 <summary><b>2. Работает ли на видеокартах GTX / AMD / Intel?</b></summary>
 
-Да! На картах без RTX выберите **AMD FSR 3.1** (требуются `FSR\amd_fidelityfx_dx12.dll` + `FSR\D3D12\D3D12Core.dll` из архива) или встроенный **Эталонный TAA** (вообще без внешних DLL).
+Да! На картах без RTX выберите **AMD FSR 3.1** (требуются `FSR\amd_fidelityfx_dx12.dll` + `FSR\D3D12\D3D12Core.dll` из архива) или встроенный **TAA** (вообще без внешних DLL).
 </details>
 
 <details>
