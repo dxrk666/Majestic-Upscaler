@@ -10,6 +10,7 @@ class BackendDLSS {
 public:
     bool init(ID3D11Device* dev, const std::filesystem::path& addon_dir);
     void release_feature(ID3D11Device* dev = nullptr, ID3D11DeviceContext* ctx = nullptr);
+    void reset_failure_state() { clear_fail_latch(); game_exp_failed_ = false; }
     void shutdown(ID3D11Device* dev, ID3D11DeviceContext* ctx = nullptr);
     void invalidate_exposure_source(ID3D11Resource* res);
 

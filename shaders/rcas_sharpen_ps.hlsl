@@ -7,9 +7,8 @@ cbuffer SharpenParams : register(b0)
     float  g_Sharpness; // [0.0 .. 1.0]
     float  g_HdrRestore;
     uint2  g_RenderSize;
-    float2 g_JitterPx;
     uint   g_HasExposure;
-    float3 g_Pad;
+    float  g_Pad;
 };
 
 Texture2D<float4> g_Input : register(t0);

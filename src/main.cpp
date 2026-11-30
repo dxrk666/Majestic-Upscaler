@@ -6,10 +6,10 @@
 
 #ifdef MAJESTIC_DEV_CAPTURE
 extern "C" __declspec(dllexport) const char* NAME        = "Majestic Upscaler";
-extern "C" __declspec(dllexport) const char* DESCRIPTION = "Majestic Upscaler v2.0.4-dev by D666 — NVIDIA DLSS / AMD FSR 3.1 / Built-in TAA (Dev Capture)";
+extern "C" __declspec(dllexport) const char* DESCRIPTION = "Majestic Upscaler v2.0.5-dev by D666 — NVIDIA DLSS / AMD FSR 3.1 / Built-in TAA (Dev Capture)";
 #else
 extern "C" __declspec(dllexport) const char* NAME        = "Majestic Upscaler";
-extern "C" __declspec(dllexport) const char* DESCRIPTION = "Majestic Upscaler v2.0.4 by D666 — NVIDIA DLSS / AMD FSR 3.1 / Built-in TAA for GTA V Legacy";
+extern "C" __declspec(dllexport) const char* DESCRIPTION = "Majestic Upscaler v2.0.5 by D666 — NVIDIA DLSS / AMD FSR 3.1 / Built-in TAA for GTA V Legacy";
 #endif
 
 using namespace gtav_up;
@@ -89,6 +89,16 @@ static void on_present(reshade::api::command_queue* queue, reshade::api::swapcha
 static void on_reshade_overlay(reshade::api::effect_runtime* runtime) {
     draw_hud_overlay(runtime);
 }
+static void draw_ui_overlay_addons(reshade::api::effect_runtime* runtime) {
+    ImGui::PushID("mj_addons_panel");
+    draw_ui_overlay(runtime);
+    ImGui::PopID();
+}
+static void draw_ui_overlay_tab(reshade::api::effect_runtime* runtime) {
+    ImGui::PushID("mj_main_tab");
+    draw_ui_overlay(runtime);
+    ImGui::PopID();
+}
 
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved) {
     switch (fdwReason) {
@@ -122,19 +132,19 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved) {
             reshade::register_event<reshade::addon_event::present>(on_present);
             reshade::register_event<reshade::addon_event::reshade_overlay>(on_reshade_overlay);
 
-            reshade::register_overlay(nullptr, draw_ui_overlay);
-            reshade::register_overlay("Majestic Upscaler", draw_ui_overlay);
+            reshade::register_overlay(nullptr, draw_ui_overlay_addons);
+            reshade::register_overlay("Majestic Upscaler", draw_ui_overlay_tab);
 #ifdef MAJESTIC_DEV_CAPTURE
-            log_info("Loaded Majestic Upscaler v2.0.4-dev by D666 (DLSS / FSR 3.1 / Built-in TAA, F11 raw capture enabled).");
+            log_info("Loaded Majestic Upscaler v2.0.5-dev by D666 (DLSS / FSR 3.1 / Built-in TAA, F11 raw capture enabled).");
 #else
-            log_info("Loaded Majestic Upscaler v2.0.4 by D666 (DLSS / FSR 3.1 / Built-in TAA, Web UI gate active).");
+            log_info("Loaded Majestic Upscaler v2.0.5 by D666 (DLSS / FSR 3.1 / Built-in TAA, Web UI gate active).");
 #endif
             break;
         }
         case DLL_PROCESS_DETACH: {
             if (lpReserved == nullptr) {
-                reshade::unregister_overlay("Majestic Upscaler", draw_ui_overlay);
-                reshade::unregister_overlay(nullptr, draw_ui_overlay);
+                reshade::unregister_overlay("Majestic Upscaler", draw_ui_overlay_tab);
+                reshade::unregister_overlay(nullptr, draw_ui_overlay_addons);
                 reshade::unregister_event<reshade::addon_event::reshade_overlay>(on_reshade_overlay);
                 reshade::unregister_event<reshade::addon_event::init_device>(on_init_device);
                 reshade::unregister_event<reshade::addon_event::destroy_device>(on_destroy_device);

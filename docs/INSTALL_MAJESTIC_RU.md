@@ -1,6 +1,6 @@
 # Подробный гайд по установке Majestic Upscaler на Majestic RP
 
-Эта инструкция пошагово объясняет, как установить и настроить **Majestic Upscaler v2.0.4** на **Majestic RP (GTA V Legacy)** за 2 минуты — даже если вы раньше никогда не ставили ReShade-аддоны.
+Эта инструкция пошагово объясняет, как установить и настроить **Majestic Upscaler v2.0.5** на **Majestic RP (GTA V Legacy)** за 2 минуты — даже если вы раньше никогда не ставили ReShade-аддоны.
 
 ---
 
@@ -28,8 +28,8 @@
 
 1. Перейдите в раздел [**Releases**](https://github.com/dxrk666/Majestic-Upscaler/releases/latest) этого репозитория.
 2. Выберите подходящий архив:
-   - **`Majestic_Upscaler_v2.0.4_Full_Pack.zip`** — полный готовый набор (`Majestic_Upscaler.addon64` + `DLSS` + `FSR 3.1`), **проще всего для игроков**;
-   - **`Majestic_Upscaler_v2.0.4_Clean_NoProprietaryDLLs.zip`** — чистый архив **без проприетарных DLL** (только сам MIT-аддон; работает из коробки со встроенным TAA, а `nvngx_dlss.dll` / `amd_fidelityfx_dx12.dll` можно добавить отдельно — подробнее в [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)).
+   - **`Majestic_Upscaler_v2.0.5_Full_Pack.zip`** — полный готовый набор (`Majestic_Upscaler.addon64` + `DLSS` + `FSR 3.1`), **проще всего для игроков**;
+   - **`Majestic_Upscaler_v2.0.5_Clean_NoProprietaryDLLs.zip`** — чистый архив **без проприетарных DLL** (только сам MIT-аддон; работает из коробки со встроенным TAA, а `nvngx_dlss.dll` / `amd_fidelityfx_dx12.dll` можно добавить отдельно — подробнее в [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)).
 3. *(Опционально)* Сверьте контрольную сумму `Majestic_Upscaler.addon64` с файлом `SHA256SUMS.txt` из релиза:
    ```powershell
    Get-FileHash .\Majestic_Upscaler.addon64 -Algorithm SHA256
@@ -41,13 +41,11 @@
 ```text
 mods\graphics\
 ├── dxgi.dll                          ← ReShade 6 (из Majestic Launcher)
-├── Majestic_Upscaler.addon64         ← сам аддон (v2.0.4)
+├── Majestic_Upscaler.addon64         ← сам аддон (v2.0.5)
 ├── DLSS\
 │   └── nvngx_dlss.dll                ← NVIDIA DLSS v310.9.1 (для видеокарт RTX)
 └── FSR\
-    ├── amd_fidelityfx_dx12.dll       ← AMD FSR 3.1 (для GTX / AMD / Intel / RTX)
-    └── D3D12\
-        └── D3D12Core.dll             ← DirectX 12 Agility SDK (нужен для FSR 3.1)
+    └── amd_fidelityfx_dx12.dll       ← AMD FSR 3.1 (для GTX / AMD / Intel / RTX, системный DX12)
 ```
 
 > **Примечание:** если у вас видеокарта **AMD / Intel / NVIDIA GTX** (без RTX), папку `DLSS\` можно оставить (она не мешает и не загружается) или удалить — просто выберите **AMD FSR 3.1** или встроенный **TAA** в меню.
@@ -114,7 +112,7 @@ mods\graphics\
 ### Вкладка `Majestic Upscaler` вообще не появилась в ReShade
 - Убедитесь, что ReShade установлен через **Majestic Launcher** (или вручную с `reshade.me` именно версии **6.7.3+ *with full add-on support***, а не базовой).
 - Откройте `ReShade.log` в папке `mods\graphics\` — там должно быть:
-  `Registered add-on "Majestic Upscaler" v2.0.4.0`.
+  `Registered add-on "Majestic Upscaler" v2.0.5.0`.
 
 ### В меню горит `Ожидание` или апскейлер не активируется
 - Проверьте, что **MSAA = Выкл**, **DirectX = 11**, и вы уже загрузились в сам игровой мир (в главном меню и экране загрузки 3D-сцена ещё не рендерится).
@@ -126,7 +124,7 @@ mods\graphics\
 - Проверьте, что файл `nvngx_dlss.dll` лежит либо в `mods\graphics\DLSS\nvngx_dlss.dll`, либо прямо рядом с `Majestic_Upscaler.addon64`.
 
 ### В статусе написано `FSR 3.1 недоступен`
-- Проверьте наличие обоих файлов: `mods\graphics\FSR\amd_fidelityfx_dx12.dll` и `mods\graphics\FSR\D3D12\D3D12Core.dll`.
+- Проверьте наличие файла `mods\graphics\FSR\amd_fidelityfx_dx12.dll` (и что используется Windows 10/11 с поддержкой DirectX 12).
 
 ### Сброс всех настроек по умолчанию
 - Нажмите кнопку **`Сбросить`** внизу окна `Majestic Upscaler`, либо удалите файл `Majestic_Upscaler.ini` из папки `mods\graphics\`.

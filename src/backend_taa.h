@@ -25,6 +25,39 @@ struct D3D11StateGuard {
     D3D11StateGuard& operator=(D3D11StateGuard&&) = delete;
 };
 
+// Full graphics + compute D3D11 state guard used around direct-to-RTV passes and NGX DLSS calls.
+struct D3D11GraphicsGuard {
+    ID3D11DeviceContext* ctx = nullptr;
+    D3D11StateGuard      om_cs_guard;
+    ComPtr<ID3D11VertexShader>       vs;
+    ComPtr<ID3D11PixelShader>        ps;
+    ComPtr<ID3D11GeometryShader>     gs;
+    ComPtr<ID3D11HullShader>         hs;
+    ComPtr<ID3D11DomainShader>       ds;
+    ComPtr<ID3D11InputLayout>        il;
+    D3D11_PRIMITIVE_TOPOLOGY         topo = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+    ComPtr<ID3D11RasterizerState>    rs;
+    UINT                             num_vp = 16;
+    D3D11_VIEWPORT                   vps[16]{};
+    UINT                             num_sc = 16;
+    D3D11_RECT                       scs[16]{};
+    ComPtr<ID3D11BlendState>         bs;
+    FLOAT                            blend_factor[4]{};
+    UINT                             sample_mask = 0xFFFFFFFFu;
+    ComPtr<ID3D11DepthStencilState>  dss;
+    UINT                             stencil_ref = 0;
+    ComPtr<ID3D11ShaderResourceView> ps_srvs[16];
+    ComPtr<ID3D11Buffer>             ps_cbs[14];
+    ComPtr<ID3D11SamplerState>       ps_smps[16];
+
+    explicit D3D11GraphicsGuard(ID3D11DeviceContext* c);
+    ~D3D11GraphicsGuard();
+    D3D11GraphicsGuard(const D3D11GraphicsGuard&) = delete;
+    D3D11GraphicsGuard& operator=(const D3D11GraphicsGuard&) = delete;
+    D3D11GraphicsGuard(D3D11GraphicsGuard&&) = delete;
+    D3D11GraphicsGuard& operator=(D3D11GraphicsGuard&&) = delete;
+};
+
 class BackendTAA {
 public:
     bool init(ID3D11Device* dev);
@@ -62,7 +95,8 @@ public:
         bool compute_disocc = false,
         ID3D11UnorderedAccessView* override_mv_uav = nullptr,
         ID3D11UnorderedAccessView* override_reactive_uav = nullptr,
-        ID3D11UnorderedAccessView* override_depth_uav = nullptr);
+        ID3D11UnorderedAccessView* override_depth_uav = nullptr,
+        ID3D11Texture2D* exposure_tex = nullptr);
 
     // Step 2 (Reference TAA backend): resolve current jittered color with ping-pong Catmull-Rom history
     bool resolve(
@@ -86,7 +120,6 @@ public:
         ID3D11ShaderResourceView** out_srv,
         ID3D11ShaderResourceView* orig_color_srv = nullptr,
         uint32_t render_w = 0, uint32_t render_h = 0,
-        float jitter_px_x = 0.0f, float jitter_px_y = 0.0f,
         float hdr_restore = 0.0f,
         ID3D11Texture2D* exposure_tex = nullptr);
 
@@ -206,7 +239,8 @@ private:
     ComPtr<ID3D11ShaderResourceView>  sharp_srv_;
     ComPtr<ID3D11UnorderedAccessView> sharp_uav_;
 
-    // Cached SRV for GTA V composite exposure texture (t2 in rcas_sharpen.hlsl)
+    // Cached SRV for GTA V composite exposure texture (t4 in motion_vectors.hlsl & t2 in rcas_sharpen.hlsl)
+    ID3D11ShaderResourceView* get_or_create_exposure_srv(ID3D11Device* dev, ID3D11Texture2D* exposure_tex);
     ComPtr<ID3D11Texture2D>           exp_src_cached_;
     ComPtr<ID3D11ShaderResourceView>  exp_src_srv_;
 

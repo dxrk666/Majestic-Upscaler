@@ -35,12 +35,7 @@ Third-party headers included in this repository and optional runtime upscaler bi
 ### AMD FidelityFX Super Resolution 3.1 (`FSR\amd_fidelityfx_dx12.dll`)
 - **Vendor:** Advanced Micro Devices, Inc.
 - **License:** MIT License — see [GPUOpen FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/main/license.txt).
-- **Note:** Loaded dynamically at runtime only when the user selects **AMD FSR 3.1**; not stored in this Git repository.
-
-### Microsoft DirectX 12 Agility SDK (`FSR\D3D12\D3D12Core.dll`)
-- **Vendor:** Microsoft Corporation
-- **License:** Microsoft DirectX 12 Agility SDK Redistributable License — see [Microsoft DirectX Landing Page](https://devblogs.microsoft.com/directx/directx12agility/).
-- **Note:** Optional runtime dependency for the D3D11→D3D12 interop sidecar when using **AMD FSR 3.1** on older Windows 10 builds; not stored in this Git repository.
+- **Note:** Loaded dynamically at runtime only when the user selects **AMD FSR 3.1** using the system Windows 10/11 DirectX 12 runtime (`d3d12.dll`); not stored in this Git repository.
 
 ---
 

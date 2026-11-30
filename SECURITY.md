@@ -14,7 +14,7 @@
 | **Game Code Patching / Hooking** | **NEVER** | Zero inline hooks, trampolines, MinHook/Detours, IAT/EAT patching, or game binary modification. |
 | **Input Emulation / Automation** | **NEVER** | Zero calls to `SendInput`, `mouse_event`, `keybd_event`, or synthetic input injection. Only reads `GetAsyncKeyState(VK_F9)` when the GTA V window is in the foreground to toggle the upscaler on/off. |
 | **Network Access / Telemetry** | **NEVER** | Zero network libraries linked (`ws2_32.dll`, `winhttp.dll`, `wininet.dll`, `urlmon.dll` are completely absent). The add-on makes zero outbound or inbound network connections and collects zero telemetry. |
-| **Filesystem Access** | **Local Config Only** | Reads/writes only `Majestic_Upscaler.ini` in the add-on's own directory, plus loads optional vendor DLLs (`DLSS\nvngx_dlss.dll`, `FSR\amd_fidelityfx_dx12.dll`) strictly from the add-on's own directory tree. |
+| **Filesystem Access** | **Local Config & NGX Cache Only** | Reads/writes only `Majestic_Upscaler.ini` in the add-on's own directory, writes NVIDIA NGX cache/logs to `%LocalAppData%\MajesticUpscaler\ngx` (fallback `%TEMP%`), and loads optional vendor DLLs (`DLSS\nvngx_dlss.dll`, `FSR\amd_fidelityfx_dx12.dll`) strictly from the add-on's own directory tree. |
 | **CEF / Web UI / Overlay Isolation** | **Enforced** | `device_gate` binds strictly to GTA V's native `grcWindow` Direct3D 11 (`Feature Level 11_0+`) swapchain and ignores Majestic RP's CEF browser windows, NUI, and external overlays. |
 
 ---
@@ -40,7 +40,7 @@ Every official release binary (`Majestic_Upscaler.addon64`) is built with MSVC x
   - `/CETCOMPAT` (**Intel CET Shadow Stack Compatible**)
   - `/Brepro` (**Deterministic Reproducible PE Timestamps**)
   - `/DEPENDENTLOADFLAG:0x800` (**Restricted DLL Search Order — `LOAD_LIBRARY_SEARCH_SYSTEM32` — prevents DLL planting/hijacking**)
-  - Static CRT (`/MT`) with **zero `.tls` section** (clean `LoadLibrary` / unload lifecycle).
+  - Static CRT (`/MT`) with **compact static TLS (< 128 B)** (`Thread Storage Directory`: `40 B`; per-thread camera scratch buffers are lazily heap-allocated on demand).
 - **Static Analysis:** Verified with `MSVC /analyze` across all translation units (`0` defects).
 - **Minimal OS Imports:** Only standard Windows system libraries (`KERNEL32.dll`, `USER32.dll`, `SHELL32.dll`, `ole32.dll`, `ADVAPI32.dll`, `VERSION.dll`). You can inspect imports yourself on any release binary:
   ```powershell

@@ -28,7 +28,7 @@ cbuffer MotionParams : register(b0)
     float4 g_ObjectsUvBounds;                  // union 2D screen AABB of all moving objects
     uint   g_Reset;
     uint   g_ObjectCount;
-    uint   g_ReactiveEnabled;
+    uint   g_ReactiveEnabled;                  // bit 0 = reactive enabled, bit 1 = g_GameExposure (t4) bound
     uint   g_HasPreGlassDepth;
     uint   g_CopyDepth;
     uint   g_DisoccEnabled;                    // 1 = write geometric depth disocclusion to u3
@@ -45,6 +45,7 @@ Texture2D<float>    g_Depth          : register(t0); // Pre-glass opaque depth (
 Texture2D<float>    g_PostAlphaDepth : register(t1); // Post-alpha scene depth
 Texture2D<float4>   g_SceneColor     : register(t2); // Current HDR scene color
 Texture2D<float>    g_PrevDepth      : register(t3); // Previous frame opaque depth (R32_FLOAT, TAA only)
+Texture2D<float4>   g_GameExposure   : register(t4); // Optional GTA V VS t1 (1x1 RGBA32F: .r = linear exposure)
 
 RWTexture2D<float2> g_OutMV          : register(u0);
 RWTexture2D<float>  g_OutReactive    : register(u1);
@@ -53,7 +54,13 @@ RWTexture2D<float>  g_OutDisocc      : register(u3);
 
 float CalcLuma(float3 c)
 {
-    return dot(max(c, 0.0f), float3(0.2126f, 0.7152f, 0.0722f));
+    uint3 bits = asuint(c);
+    bool3 ok   = (bits & 0x7F800000u) != 0x7F800000u;
+    float3 s   = float3(
+        ok.r ? clamp(c.r, 0.0f, 65504.0f) : 0.0f,
+        ok.g ? clamp(c.g, 0.0f, 65504.0f) : 0.0f,
+        ok.b ? clamp(c.b, 0.0f, 65504.0f) : 0.0f);
+    return dot(s, float3(0.2126f, 0.7152f, 0.0722f));
 }
 
 [numthreads(8, 8, 1)]
@@ -72,36 +79,52 @@ void main(uint3 dtid : SV_DispatchThreadID)
         g_OutDepthCopy[px] = depth;
     }
 
-    // --- 1. Reactive Mask (glass, rain streaks, headlights, neon, wet specular) ---
-    if (g_ReactiveEnabled != 0u)
+    // --- 1. Exposure-Normalized Reactive Mask (translucent glass, rain streaks, headlights, neon) ---
+    if ((g_ReactiveEnabled & 1u) != 0u)
     {
         float reactive = 0.0f;
 
         if (g_HasPreGlassDepth != 0u)
         {
             float postDepth = g_PostAlphaDepth.Load(int3(px, 0));
-            if (abs(postDepth - depth) > 1e-5f)
+            // Reversed-Z: genuine translucent glass/rain in front of opaque background has postDepth > depth
+            // with meaningful separation (filters out coplanar concrete/road decals and alpha-edge depth noise).
+            float dGap = postDepth - depth;
+            if (dGap > max(2e-4f, depth * 0.05f))
             {
-                reactive = max(reactive, 0.80f);
+                reactive = max(reactive, 0.35f);
+            }
+        }
+
+        // Normalize linear HDR luminance by GTA V's live exposure (VS t1.r) so sunlit daytime concrete,
+        // sand, grass, and walls never falsely trigger reactivity while genuine headlights/neon/sparks still do.
+        float expScale = 1.0f;
+        if ((g_ReactiveEnabled & 2u) != 0u)
+        {
+            float4 ge = g_GameExposure.Load(int3(0, 0, 0));
+            uint rBits = asuint(ge.r);
+            if ((rBits & 0x7F800000u) != 0x7F800000u && ge.r > 0.05f && ge.r < 64.0f)
+            {
+                expScale = ge.r;
             }
         }
 
         float3 colC = max(g_SceneColor.Load(int3(px, 0)).rgb, 0.0f);
-        float  lumC = CalcLuma(colC);
-        if (lumC > 1.8f)
+        float  lumC = CalcLuma(colC) * expScale;
+        if (lumC > 10.0f)
         {
-            reactive = max(reactive, saturate((lumC - 1.8f) * 0.25f) * 0.75f);
+            reactive = max(reactive, saturate((lumC - 10.0f) * 0.05f) * 0.35f);
         }
 
-        float lumL = CalcLuma(g_SceneColor.Load(int3(clamp(int2(px) + int2(-1,  0), int2(0, 0), int2(maxPx)), 0)).rgb);
-        float lumR = CalcLuma(g_SceneColor.Load(int3(clamp(int2(px) + int2( 1,  0), int2(0, 0), int2(maxPx)), 0)).rgb);
-        float lumU = CalcLuma(g_SceneColor.Load(int3(clamp(int2(px) + int2( 0, -1), int2(0, 0), int2(maxPx)), 0)).rgb);
-        float lumD = CalcLuma(g_SceneColor.Load(int3(clamp(int2(px) + int2( 0,  1), int2(0, 0), int2(maxPx)), 0)).rgb);
+        float lumL = CalcLuma(g_SceneColor.Load(int3(clamp(int2(px) + int2(-1,  0), int2(0, 0), int2(maxPx)), 0)).rgb) * expScale;
+        float lumR = CalcLuma(g_SceneColor.Load(int3(clamp(int2(px) + int2( 1,  0), int2(0, 0), int2(maxPx)), 0)).rgb) * expScale;
+        float lumU = CalcLuma(g_SceneColor.Load(int3(clamp(int2(px) + int2( 0, -1), int2(0, 0), int2(maxPx)), 0)).rgb) * expScale;
+        float lumD = CalcLuma(g_SceneColor.Load(int3(clamp(int2(px) + int2( 0,  1), int2(0, 0), int2(maxPx)), 0)).rgb) * expScale;
         float avgN = 0.25f * (lumL + lumR + lumU + lumD);
-        float spike = max(0.0f, lumC - avgN * 1.65f);
-        if (spike > 0.35f)
+        float spike = max(0.0f, lumC - avgN * 2.5f);
+        if (spike > 3.5f)
         {
-            reactive = max(reactive, saturate((spike - 0.35f) * 0.65f) * 0.70f);
+            reactive = max(reactive, saturate((spike - 3.5f) * 0.15f) * 0.35f);
         }
 
         g_OutReactive[px] = saturate(reactive);

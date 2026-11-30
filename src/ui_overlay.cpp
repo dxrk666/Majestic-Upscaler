@@ -91,8 +91,12 @@ const char* format_backend_status(const EngineStatus& st, const std::string& raw
         return tr(ru, "Ожидание 3D-сцены (проверьте MSAA = Выкл и DX11)", "Waiting for 3D scene (check MSAA Off & DX11)");
     if (!st.camera_ok)
         return tr(ru, "Ожидание камеры 3D-сцены (зайдите в игровой мир)", "Waiting for 3D camera (enter game world)");
-    if (st.resolves_total == 0)
+    if (st.resolves_total == 0) {
+        if (st.camera_captures > 120 && st.known_pipelines == 0)
+            return tr(ru, "Шейдеры Post-FX не найдены (конфликт postfx.fxc / ENB)",
+                          "Post-FX shaders not matched (incompatible postfx.fxc / ENB)");
         return tr(ru, "Ожидание кадра пост-обработки", "Waiting for post-FX / composite frame");
+    }
     return raw.c_str();
 }
 
@@ -524,9 +528,9 @@ void draw_ui_overlay(reshade::api::effect_runtime* runtime) {
         ImGui::TextColored(kTextPrimary, "UPSCALER");
         ImGui::SameLine(0.0f, 6.0f);
 #ifdef MAJESTIC_DEV_CAPTURE
-        ImGui::TextColored(kAmber, "v2.0.4-dev");
+        ImGui::TextColored(kAmber, "v2.0.5-dev");
 #else
-        ImGui::TextColored(kTextMuted, "v2.0.4");
+        ImGui::TextColored(kTextMuted, "v2.0.5");
 #endif
         ImGui::SameLine(0.0f, 8.0f);
         draw_status_chip(status_txt, status_col);

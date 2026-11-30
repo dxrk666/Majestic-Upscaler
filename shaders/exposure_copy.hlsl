@@ -20,7 +20,7 @@ void main()
     float gameExp = rOk ? clamp(g.r, 0.25f, 16.0f) : 1.0f;
 
     uint aBits = asuint(g.a);
-    bool aOk = ((aBits & 0x7F800000u) != 0x7F800000u) && (g.a >= 1e-5f) && (g.a < 100.0f);
+    bool aOk = rOk && ((aBits & 0x7F800000u) != 0x7F800000u) && (g.a >= 0.0f) && (g.a < 100.0f);
     float sceneExp = aOk ? clamp(0.18f / max(g.a, 1e-4f), 0.25f, 16.0f) : gameExp;
 
     g_DlssExposure[uint2(0, 0)] = clamp(max(gameExp, sceneExp), 0.25f, 16.0f);

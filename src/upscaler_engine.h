@@ -30,6 +30,7 @@ struct EngineStatus {
     uint32_t    biased_samplers    = 0;
     uint64_t    resolves_total     = 0;
     uint64_t    camera_captures    = 0;
+    uint32_t    known_pipelines    = 0;
     uint32_t    moving_objects     = 0;
     uint32_t    secondary_cbs      = 0;
     uint32_t    jitter_phase       = 1;
@@ -271,6 +272,9 @@ private:
     bool                              logged_reflection_dsv_       = false;
     bool                              first_trigger_logged_        = false;
     bool                              first_resolve_logged_        = false;
+    bool                              attempted_resolve_this_frame_= false;
+    bool                              last_upscaling_active_       = false;
+    bool                              logged_missing_shaders_      = false;
 
     bool is_reflection_dsv(uint64_t h) const noexcept {
         for (uint32_t i = 0; i < reflection_dsv_count_; ++i) {

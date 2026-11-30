@@ -13,6 +13,16 @@ Texture2D<float4>   g_Src    : register(t0);
 SamplerState        g_Linear : register(s0);
 RWTexture2D<float4> g_Dst    : register(u0);
 
+float3 SanitizeHDR(float3 c)
+{
+    uint3 bits = asuint(c);
+    bool3 ok = (bits & 0x7F800000u) != 0x7F800000u;
+    return float3(
+        ok.r ? clamp(c.r, 0.0f, 65504.0f) : 0.0f,
+        ok.g ? clamp(c.g, 0.0f, 65504.0f) : 0.0f,
+        ok.b ? clamp(c.b, 0.0f, 65504.0f) : 0.0f);
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 dtid : SV_DispatchThreadID)
 {
@@ -20,5 +30,6 @@ void main(uint3 dtid : SV_DispatchThreadID)
         return;
 
     float2 uv = (float2(dtid.xy) + 0.5f) * g_InvDstSize;
-    g_Dst[dtid.xy] = g_Src.SampleLevel(g_Linear, uv, 0);
+    float4 s = g_Src.SampleLevel(g_Linear, uv, 0);
+    g_Dst[dtid.xy] = float4(SanitizeHDR(s.rgb), s.a);
 }

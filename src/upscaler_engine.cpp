@@ -10,16 +10,13 @@ namespace gtav_up {
 
 static thread_local float tls_created_sampler_bias_delta = 0.0f;
 static thread_local bool  tls_in_clone_sampler = false;
-static thread_local bool  tls_in_upscale_draw  = false;
 
 struct ScopedCloneSamplerGuard {
-    ScopedCloneSamplerGuard() noexcept  { tls_in_clone_sampler = true; }
-    ~ScopedCloneSamplerGuard() noexcept { tls_in_clone_sampler = false; }
-};
-
-struct ScopedUpscaleDrawGuard {
-    ScopedUpscaleDrawGuard() noexcept  { tls_in_upscale_draw = true; }
-    ~ScopedUpscaleDrawGuard() noexcept { tls_in_upscale_draw = false; }
+    bool prev;
+    ScopedCloneSamplerGuard() noexcept : prev(tls_in_clone_sampler) { tls_in_clone_sampler = true; }
+    ~ScopedCloneSamplerGuard() noexcept { tls_in_clone_sampler = prev; }
+    ScopedCloneSamplerGuard(const ScopedCloneSamplerGuard&) = delete;
+    ScopedCloneSamplerGuard& operator=(const ScopedCloneSamplerGuard&) = delete;
 };
 
 static inline uint32_t hash_ptr64(uint64_t x) noexcept {
@@ -225,6 +222,10 @@ void UpscalerEngine::on_destroy_device(reshade::api::device* dev) {
         cached_fsr_status_  = "Not initialized";
     }
 
+    // Disengage device_gate immediately after clearing ready_/live_bias_active_ so no ReShade
+    // callbacks can re-enter UpscalerEngine during COM / backend teardown.
+    device_gate::on_destroy_device(dev);
+
     {
         ScopedCloneSamplerGuard clone_guard;
         old_samplers.clear();
@@ -242,10 +243,13 @@ void UpscalerEngine::on_destroy_device(reshade::api::device* dev) {
 #ifdef MAJESTIC_DEV_CAPTURE
     capture_.release();
 #endif
-    fsr3_.shutdown(d3d12_);
-    dlss_.shutdown(old_dev11, old_ctx11.Get());
-    d3d12_.shutdown();
-    taa_.shutdown();
+    {
+        ScopedCloneSamplerGuard clone_guard;
+        fsr3_.shutdown(d3d12_);
+        dlss_.shutdown(old_dev11, old_ctx11.Get());
+        d3d12_.shutdown();
+        taa_.shutdown();
+    }
     camera_.reset();
 
     clear_view_res_cache();
@@ -302,13 +306,13 @@ void UpscalerEngine::on_destroy_device(reshade::api::device* dev) {
     expected_aspect_.store(0.0f, std::memory_order_relaxed);
     first_trigger_logged_ = false;
     first_resolve_logged_ = false;
+    attempted_resolve_this_frame_ = false;
+    last_upscaling_active_ = false;
+    logged_missing_shaders_ = false;
     consecutive_failures_.store(0, std::memory_order_relaxed);
     active_backend_ = AAMode::Off;
     last_mode_ = AAMode::Off;
     fallback_to_taa_ = false;
-
-    // Release device gate ONLY after all GPU objects and backends are completely torn down
-    device_gate::on_destroy_device(dev);
 }
 
 void UpscalerEngine::on_init_swapchain(reshade::api::swapchain* swapchain, bool resize) {
@@ -351,6 +355,8 @@ void UpscalerEngine::on_destroy_swapchain(reshade::api::swapchain* swapchain, bo
     on_scene_depth_.store(false, std::memory_order_relaxed);
     on_scene_color_.store(false, std::memory_order_relaxed);
     resolved_this_frame_.store(false, std::memory_order_relaxed);
+    attempted_resolve_this_frame_ = false;
+    last_upscaling_active_        = false;
     msaa_detected_.store(false, std::memory_order_relaxed);
     has_upscaled_this_frame_ = false;
     upscale_redirect_active_ = false;
@@ -368,9 +374,14 @@ void UpscalerEngine::on_destroy_swapchain(reshade::api::swapchain* swapchain, bo
 #ifdef MAJESTIC_DEV_CAPTURE
     capture_.release();
 #endif
-    dlss_.release_feature(dev11_, imm_ctx11_.Get());
-    fsr3_.release_context(d3d12_);
-    taa_.release_targets();
+    {
+        ScopedCloneSamplerGuard clone_guard;
+        dlss_.release_feature(dev11_, imm_ctx11_.Get());
+        dlss_.reset_failure_state();
+        fsr3_.release_context(d3d12_);
+        fsr3_.reset_failure_state();
+        taa_.release_targets();
+    }
     camera_.mark_cut();
 
     {
@@ -633,12 +644,13 @@ void UpscalerEngine::on_destroy_sampler(reshade::api::device* dev, reshade::api:
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = aniso_samplers_.find(sampler.handle);
     if (it != aniso_samplers_.end()) {
-        // Retire old COM sampler to the 3-frame ring BEFORE removing from table (prevents UAF on worker threads)
+        // Retire old COM sampler to the 3-frame ring and defer table rebuild to on_present()
+        // so batch sampler destruction never flips sampler_tables_[0 <-> 1] under deferred readers.
         if (it->second.biased_clone) {
             retired_samplers_[retired_sampler_idx_].push_back(std::move(it->second.biased_clone));
         }
         aniso_samplers_.erase(it);
-        rebuild_sampler_table_locked();
+        samplers_dirty_.store(true, std::memory_order_release);
     }
 }
 
@@ -683,7 +695,13 @@ void UpscalerEngine::update_live_lod_bias() {
             ? (static_cast<float>(render_w_) / static_cast<float>(display_w_))
             : cfg.detected_frame_scaling;
         const AAMode eff_mode = (resolves_total_ > 0) ? active_backend_ : cfg.mode;
-        if (eff_mode != AAMode::TAA && live_scale > 0.1f && live_scale < 0.995f) {
+        const bool aspect_ok = (render_h_ == 0 || display_h_ == 0) ||
+            (std::fabs((static_cast<float>(render_w_) / static_cast<float>(render_h_)) -
+                       (static_cast<float>(display_w_) / static_cast<float>(display_h_))) < 0.08f);
+        const bool upscaling_effective = (resolves_total_ > 0)
+            ? last_upscaling_active_
+            : (eff_mode != AAMode::TAA && live_scale > 0.1f && live_scale < 0.995f && aspect_ok);
+        if (upscaling_effective && live_scale > 0.1f && live_scale < 0.995f) {
             desired += std::log2(live_scale);
         }
     }
@@ -1302,31 +1320,58 @@ void UpscalerEngine::update_backend_vram_for_mode(AAMode mode) {
     if (mode != AAMode::Off) {
         last_nonzero_mode_ = mode;
     }
-    if (last_mode_ == AAMode::DLSS && mode != AAMode::DLSS) dlss_.release_feature(dev11_, imm_ctx11_.Get());
-    if (last_mode_ == AAMode::FSR3 && mode != AAMode::FSR3) fsr3_.release_context(d3d12_);
+    dlss_.reset_failure_state();
+    fsr3_.reset_failure_state();
 
-    bool need_d3d12 = (mode == AAMode::FSR3);
-    if (!need_d3d12 && d3d12_.is_ready()) {
-        fsr3_.shutdown(d3d12_);
-        d3d12_.shutdown();
-    }
+    {
+        ScopedCloneSamplerGuard clone_guard;
+        if (last_mode_ == AAMode::DLSS && mode != AAMode::DLSS) dlss_.release_feature(dev11_, imm_ctx11_.Get());
+        if (last_mode_ == AAMode::FSR3 && mode != AAMode::FSR3) fsr3_.release_context(d3d12_);
 
-    if (mode != AAMode::TAA) {
-        taa_.release_taa_color_targets();
-    }
-    if (mode == AAMode::FSR3 || mode == AAMode::Off) {
-        taa_.release_sharpen_target();
-    }
-    if (mode == AAMode::Off) {
-        taa_.release_targets();
-        release_redirect_targets();
-        last_scene_tex_.Reset();
-        upscaled_srv_.Reset();
-        upscaled_tex_.Reset();
-        has_upscaled_this_frame_ = false;
-        upscale_redirect_active_ = false;
-        update_draw_hook_mask();
-        upscaler_gpu_ms_ = 0.0f;
+        bool need_d3d12 = (mode == AAMode::FSR3);
+        if (!need_d3d12 && d3d12_.has_state()) {
+            fsr3_.shutdown(d3d12_);
+            d3d12_.shutdown();
+        }
+
+        if (mode != AAMode::TAA) {
+            taa_.release_taa_color_targets();
+        }
+        if (mode == AAMode::FSR3 || mode == AAMode::Off) {
+            taa_.release_sharpen_target();
+        }
+        if (mode == AAMode::Off) {
+            taa_.release_targets();
+            taa_.release_scene_rtv_cache();
+            release_redirect_targets();
+            clear_view_res_cache();
+            last_scene_tex_.Reset();
+            upscaled_srv_.Reset();
+            upscaled_tex_.Reset();
+            for (int i = 0; i < 2; ++i) {
+                cached_depth_srv_[i].Reset();
+                cached_depth_src_[i].Reset();
+            }
+            if (exposure_tex_) {
+                dlss_.invalidate_exposure_source(exposure_tex_.Get());
+                taa_.invalidate_exposure_source(exposure_tex_.Get());
+                exposure_tex_.Reset();
+            }
+            pre_glass_depth_.Reset();
+            scene_depth_.Reset();
+            confirmed_scene_depth_.store(0, std::memory_order_release);
+            confirmed_scene_color_[0] = 0;
+            confirmed_scene_color_[1] = 0;
+            scene_dsv_handle_         = 0;
+            scene_depth_handle_       = 0;
+            pre_glass_depth_handle_   = 0;
+            missed_confirmed_frames_  = 0;
+            has_upscaled_this_frame_  = false;
+            upscale_redirect_active_  = false;
+            last_upscaling_active_    = false;
+            update_draw_hook_mask();
+            upscaler_gpu_ms_ = 0.0f;
+        }
     }
     last_mode_ = mode;
 }
@@ -1487,6 +1532,7 @@ void UpscalerEngine::resolve_scene_color(
     bool from_composite_fallback) {
 
     const Config& cfg = config_get();
+    attempted_resolve_this_frame_ = true;
 
     if (!first_trigger_logged_) {
         first_trigger_logged_ = true;
@@ -1532,6 +1578,7 @@ void UpscalerEngine::resolve_scene_color(
                               std::fabs(render_aspect - display_aspect) < 0.08f);
     uint32_t out_w = can_upscale ? display_w_ : render_w_;
     uint32_t out_h = can_upscale ? display_h_ : render_h_;
+    last_upscaling_active_ = can_upscale;
 
     ID3D11UnorderedAccessView* direct_mv_uav       = nullptr;
     ID3D11Texture2D*           active_mv_tex       = nullptr;
@@ -1577,11 +1624,12 @@ void UpscalerEngine::resolve_scene_color(
 
     bool reset = camera_.cut_detected() || !camera_.has_previous();
 
-    // Step 1: Generate camera + 3D vehicle/ped motion vectors + optional reactive + optional depth copy + optional disocclusion
+    // Step 1: Generate camera + 3D vehicle/ped motion vectors + optional exposure-normalized reactive + optional depth copy + optional disocclusion
     if (!taa_.generate_motion_vectors(ctx, depth_srv, post_depth_srv, t5_srv,
                                       camera_, cfg, render_w_, render_h_, frame_time_ms_, reset,
                                       need_reactive, need_disocc,
-                                      direct_mv_uav, direct_reactive_uav, direct_depth_uav)) {
+                                      direct_mv_uav, direct_reactive_uav, direct_depth_uav,
+                                      exposure_tex_.Get())) {
         if (timed) { ctx->End(tslot.ts_end.Get()); ctx->End(tslot.disjoint.Get()); }
         consecutive_failures_.fetch_add(1, std::memory_order_relaxed);
         return;
@@ -1595,6 +1643,7 @@ void UpscalerEngine::resolve_scene_color(
 
     // Step 2: Dispatch selected backend
     if (!debug_active && cfg.mode == AAMode::DLSS) {
+        ScopedCloneSamplerGuard clone_guard;
         if (dlss_.init(dev11_, addon_dir_)) {
             backend_ok = dlss_.evaluate(
                 dev11_, ctx, scene_tex, depth_tex, taa_.motion_tex(), exposure_tex_.Get(),
@@ -1625,7 +1674,8 @@ void UpscalerEngine::resolve_scene_color(
             if (!taa_.ensure_motion_target(dev11_, render_w_, render_h_, taa_reactive, taa_disocc) ||
                 !taa_.generate_motion_vectors(ctx, depth_srv, post_depth_srv, t5_srv,
                                               camera_, cfg, render_w_, render_h_, frame_time_ms_, reset,
-                                              taa_reactive, taa_disocc)) {
+                                              taa_reactive, taa_disocc,
+                                              nullptr, nullptr, nullptr, exposure_tex_.Get())) {
                 if (timed) { ctx->End(tslot.ts_end.Get()); ctx->End(tslot.disjoint.Get()); }
                 consecutive_failures_.fetch_add(1, std::memory_order_relaxed);
                 return;
@@ -1688,7 +1738,6 @@ void UpscalerEngine::resolve_scene_color(
                                  rcas_amt, &sharp_tex, &sharp_srv,
                                  need_hdr_guard ? t5_srv : nullptr,
                                  render_w_, render_h_,
-                                 camera_.jitter_px_x(), camera_.jitter_px_y(),
                                  need_hdr_guard ? 1.0f : 0.0f,
                                  need_hdr_guard ? exposure_tex_.Get() : nullptr)) {
                     final_tex = sharp_tex;
@@ -1723,7 +1772,6 @@ void UpscalerEngine::resolve_scene_color(
                              rcas_amt, &sharp_tex, &sharp_srv,
                              need_hdr_guard ? t5_srv : nullptr,
                              render_w_, render_h_,
-                             camera_.jitter_px_x(), camera_.jitter_px_y(),
                              need_hdr_guard ? 1.0f : 0.0f,
                              need_hdr_guard ? exposure_tex_.Get() : nullptr)) {
                 final_tex = sharp_tex;
@@ -1818,6 +1866,7 @@ bool UpscalerEngine::handle_upscale_chain(
         // Post FX = Normal (or rain-stop transition) fallback: if the half-res bloom trigger did not fire
         // this frame, resolve directly before GTA V's composite tonemap draw using PS t5 scene color.
         if (!resolved_this_frame_.load(std::memory_order_relaxed) &&
+            !attempted_resolve_this_frame_ &&
             in_scene_window_.load(std::memory_order_relaxed) &&
             ready_.load(std::memory_order_acquire) &&
             render_w_ > 0 && render_h_ > 0 &&
@@ -2019,7 +2068,7 @@ bool UpscalerEngine::on_draw(
     uint32_t first_vertex_or_index, int32_t vertex_offset,
     uint32_t first_instance, bool is_indexed) {
 
-    if (tls_in_upscale_draw)
+    if (tls_upscale_draw_flag())
         return false;
     const uint8_t mask = draw_hook_mask_.load(std::memory_order_relaxed);
     if (mask == 0)
@@ -2172,10 +2221,17 @@ void UpscalerEngine::on_present(reshade::api::command_queue* queue, reshade::api
     on_scene_depth_.store(false, std::memory_order_relaxed);
     on_scene_color_.store(false, std::memory_order_relaxed);
 
-    camera_.commit_frame();
+    camera_.commit_frame(frame_time_ms_);
     const bool msaa_now = msaa_detected_.load(std::memory_order_relaxed);
     bool active = (cfg.mode != AAMode::Off) && !msaa_now;
     camera_.advance_frame(render_w_, render_h_, display_w_, display_h_, active);
+
+    if (!logged_missing_shaders_ && cfg.mode != AAMode::Off && !msaa_now &&
+        camera_.total_captures() > 120 && resolves_total_ == 0 &&
+        known_pipe_count_.load(std::memory_order_relaxed) == 0) {
+        logged_missing_shaders_ = true;
+        log_warn("upscaler: 120+ camera frames captured with 0 matched GTA V Post-FX/Composite shaders — graphics pack may have recompiled postfx.fxc or ENB is intercepting shaders.");
+    }
 
     // Update expected post-FX triggers per frame (1 in clear weather, 2+ in rain with mid-scene rain-drop copy)
     const bool was_resolved = resolved_this_frame_.load(std::memory_order_relaxed);
@@ -2187,10 +2243,10 @@ void UpscalerEngine::on_present(reshade::api::command_queue* queue, reshade::api
     triggers_this_frame_ = 0;
 
     // If user changed Frame Scaling live in GTA V settings, the old confirmed depth/color textures are destroyed;
-    // release ALL held game COM references after 2 missed frames so GTA V can free them cleanly and re-learn.
+    // release held game COM references after 8 missed frames (~0.1s) so brief menu flashes don't churn caches.
     if (confirmed_scene_depth_.load(std::memory_order_relaxed) != 0 && !was_resolved && !rain_stop_transition && cfg.mode != AAMode::Off) {
         missed_confirmed_frames_++;
-        if (missed_confirmed_frames_ >= 2) {
+        if (missed_confirmed_frames_ >= 8) {
             confirmed_scene_depth_.store(0, std::memory_order_release);
             confirmed_scene_color_[0]    = 0;
             confirmed_scene_color_[1]    = 0;
@@ -2226,6 +2282,7 @@ void UpscalerEngine::on_present(reshade::api::command_queue* queue, reshade::api
     cur_ps_is_composite_     = false;
     cur_ps_hash_             = 0;
     resolved_this_frame_.store(false, std::memory_order_relaxed);
+    attempted_resolve_this_frame_ = false;
     has_upscaled_this_frame_ = false;
     upscale_redirect_active_ = false;
     update_draw_hook_mask();
@@ -2255,6 +2312,7 @@ EngineStatus UpscalerEngine::get_status() const {
     st.biased_samplers    = biased_samplers_.load(std::memory_order_relaxed);
     st.resolves_total     = resolves_total_;
     st.camera_captures    = camera_.total_captures();
+    st.known_pipelines    = known_pipe_count_.load(std::memory_order_relaxed);
     st.moving_objects     = camera_.last_moving_objects();
     st.secondary_cbs      = camera_.confirmed_secondary_count();
     st.jitter_phase       = camera_.jitter_phase();

@@ -335,7 +335,12 @@ bool BackendFSR3::evaluate(
     }
 
     // 3. Hand off to D3D12 sidecar & dispatch FSR 3.1 with explicit COMMON <-> SRV/UAV interop barriers
-    if (!interop.begin_d3d12_work(ctx11)) return false;
+    if (!interop.begin_d3d12_work(ctx11)) {
+        status_ = "D3D12 interop error: " + interop.last_error();
+        log_warn("fsr3: " + status_);
+        release_context(interop);
+        return false;
+    }
 
     auto* cl = interop.cmdlist12();
     auto make_barrier = [](ID3D12Resource* r, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {

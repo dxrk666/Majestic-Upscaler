@@ -7,7 +7,7 @@
 ### ReShade 6 аддон: NVIDIA DLSS · AMD FSR 3.1 · TAA для GTA V Legacy & Majestic RP
 
 [![CI Build](https://img.shields.io/github/actions/workflow/status/dxrk666/Majestic-Upscaler/build.yml?branch=main&style=for-the-badge&label=CI%20Build)](https://github.com/dxrk666/Majestic-Upscaler/actions/workflows/build.yml)
-[![Version](https://img.shields.io/badge/release-v2.0.4-E81C5A?style=for-the-badge)](https://github.com/dxrk666/Majestic-Upscaler/releases/latest)
+[![Version](https://img.shields.io/badge/release-v2.0.5-E81C5A?style=for-the-badge)](https://github.com/dxrk666/Majestic-Upscaler/releases/latest)
 [![Platform](https://img.shields.io/badge/GTA%20V%20Legacy-D3D11%20x64-1D2230?style=for-the-badge)](https://github.com/dxrk666/Majestic-Upscaler)
 [![ReShade](https://img.shields.io/badge/ReShade-6.7.3%2B%20(Full%20Add--on)-1ACE86?style=for-the-badge)](https://reshade.me/)
 [![License](https://img.shields.io/badge/license-MIT-96A1B6?style=for-the-badge)](LICENSE)
@@ -45,10 +45,10 @@
 | Бэкенд | Видеокарты | Внешние DLL | Режимы | Особенности |
 |---|---|---|---|---|
 | **NVIDIA DLSS** | NVIDIA RTX (20 / 30 / 40 / 50) | `DLSS\nvngx_dlss.dll` | DLAA (`1:1`) и Upscaling (`< 1.0`) | Пресеты `Default / E (CNN) / J / K / L / M`, **AdaptiveExp**, **Night-Only HDR LED Guard**, HDR RCAS |
-| **AMD FSR 3.1** | NVIDIA (GTX/RTX), AMD, Intel | `FSR\amd_fidelityfx_dx12.dll` + `D3D12Core.dll` | Native AA (`1:1`) и Upscaling (`< 1.0`) | Встроенный D3D11→D3D12 interop sidecar, **Reactive Mask**, встроенный RCAS |
+| **AMD FSR 3.1** | NVIDIA (GTX/RTX), AMD, Intel | `FSR\amd_fidelityfx_dx12.dll` *(системный DX12)* | Native AA (`1:1`) и Upscaling (`< 1.0`) | Встроенный D3D11→D3D12 interop sidecar, **Reactive Mask**, встроенный RCAS |
 | **Встроенный TAA** | Любые D3D11 GPU | **Не требуются** | Native AA (`1:1`) | HDR-safe Catmull-Rom, Karis YCoCg variance clipping, геометрическая деокклюзия глубины, Anti-Flicker |
 
-### Ключевые инженерные решения `v2.0.4`
+### Ключевые инженерные решения `v2.0.5`
 - **3D Motion Vectors с Rigid-Body консенсусом** — кластерное пообъектное отслеживание движущихся авто, мотоциклов, колёс и пешеходов на скоростях **440+ км/ч** и при просадках фреймтайма без перекрёстных артефактов сабмешей.
 - **Умная адаптивная экспозиция (`AdaptiveExp`) + `Night-Only HDR LED Guard`** — днём, в пасмурную погоду и на закате (`t1.a >= 0.035`) `HDR LED Guard` автоматически отключается (**0.000% изменённых пикселей**, нулевая вибрация текстур), а в глубокой ночи плавно восстанавливает `1:1` яркость стоячих и крутящихся LED-спиц при `0.00%` шлейфов на `340+ км/ч`.
 - **Полная поддержка `5:4` / `4:3` / `21:9` и `Post FX: Стандарт`** — корректный захват камеры при растянутых соотношениях сторон и автоматический Composite-fallback триггер, если полуразрешённый Post-FX проход отключён.
@@ -68,9 +68,9 @@
 *(Если ставите ReShade отдельно с [reshade.me](https://reshade.me/) — выбирайте версию **6.7.3+ with full add-on support**, обычная сборка без add-on support блокирует `.addon64`.)*
 
 ### Шаг 2 — Скачайте архив из Releases
-Откройте [**Releases → v2.0.4**](https://github.com/dxrk666/Majestic-Upscaler/releases/latest) — доступны варианты на выбор:
-- **`Majestic_Upscaler_v2.0.4_Full_Pack.zip`** — полный готовый пакет (`Majestic_Upscaler.addon64` + `DLSS` + `FSR 3.1`) для быстрой установки;
-- **`Majestic_Upscaler_v2.0.4_Clean_NoProprietaryDLLs.zip`** — чистый архив **без проприетарных DLL** (только MIT-аддон `Majestic_Upscaler.addon64` + документация; подходит для модерации лаунчера, работы со встроенным TAA или самостоятельного добавления официальных DLL от NVIDIA/AMD);
+Откройте [**Releases → v2.0.5**](https://github.com/dxrk666/Majestic-Upscaler/releases/latest) — доступны варианты на выбор:
+- **`Majestic_Upscaler_v2.0.5_Full_Pack.zip`** — полный готовый пакет (`Majestic_Upscaler.addon64` + `DLSS` + `FSR 3.1`) для быстрой установки;
+- **`Majestic_Upscaler_v2.0.5_Clean_NoProprietaryDLLs.zip`** — чистый архив **без проприетарных DLL** (только MIT-аддон `Majestic_Upscaler.addon64` + документация; подходит для модерации лаунчера, работы со встроенным TAA или самостоятельного добавления официальных DLL от NVIDIA/AMD);
 - **`Majestic_Upscaler.addon64`** + **`SHA256SUMS.txt`** — отдельный бинарник и контрольные суммы SHA-256 для проверки целостности.
 
 Проверка контрольной суммы в PowerShell:
@@ -87,13 +87,11 @@ Get-FileHash .\Majestic_Upscaler.addon64 -Algorithm SHA256
 ```text
 mods\graphics\
 ├── dxgi.dll                          (ReShade 6 из Majestic Launcher)
-├── Majestic_Upscaler.addon64         (аддон v2.0.4)
+├── Majestic_Upscaler.addon64         (аддон v2.0.5)
 ├── DLSS\
 │   └── nvngx_dlss.dll                (опционально, для NVIDIA RTX — DLSS / DLAA)
 └── FSR\
-    ├── amd_fidelityfx_dx12.dll       (опционально, для любых GPU — AMD FSR 3.1)
-    └── D3D12\
-        └── D3D12Core.dll             (опционально, DirectX 12 Agility SDK для FSR 3.1)
+    └── amd_fidelityfx_dx12.dll       (опционально, для любых GPU — AMD FSR 3.1, использует системный DirectX 12)
 ```
 
 ### Шаг 4 — Обязательные настройки в самой GTA V
@@ -144,7 +142,7 @@ mods\graphics\
 Полная спецификация безопасности доступна в [**SECURITY.md**](SECURITY.md), а разделение лицензий — в [**THIRD_PARTY_NOTICES.md**](THIRD_PARTY_NOTICES.md):
 - Работает **исключительно через официальный ReShade 6 D3D11 Add-on API**.
 - **Не читает и не патчит память** процесса GTA V, **не эмулирует ввод**, **не обращается к сети** (отсутствуют `ws2_32`, `winhttp`, `wininet`).
-- Бинарник собран с полной PE-защитой (`ASLR`, `HEVA`, `DEP/NX`, `CFG`, `CET`, `/Brepro`, `/DEPENDENTLOADFLAG:0x800`, без `.tls`), автоматической сборкой в **GitHub Actions** и проверкой хэшей через **`SHA256SUMS.txt`**.
+- Бинарник собран с полной PE-защитой (`ASLR`, `HEVA`, `DEP/NX`, `CFG`, `CET`, `/Brepro`, `/DEPENDENTLOADFLAG:0x800`, компактный статический TLS `< 128 Б` с ленивым выделением на куче), автоматической сборкой в **GitHub Actions** и проверкой хэшей через **`SHA256SUMS.txt`**.
 
 ---
 
@@ -176,4 +174,4 @@ cmake --build build --config Release
 ## Лицензия и благодарности
 
 - Исходный код **Majestic Upscaler** распространяется под лицензией [**MIT**](LICENSE) — © 2026 **D666**.
-- Условия сторонних заголовков (`ReShade API`, `Dear ImGui`) и опциональных библиотек (`NVIDIA DLSS`, `AMD FSR 3.1`, `DirectX 12 Agility SDK`) вынесены отдельно в [**THIRD_PARTY_NOTICES.md**](THIRD_PARTY_NOTICES.md).
+- Условия сторонних заголовков (`ReShade API`, `Dear ImGui`) и опциональных библиотек (`NVIDIA DLSS`, `AMD FSR 3.1`) вынесены отдельно в [**THIRD_PARTY_NOTICES.md**](THIRD_PARTY_NOTICES.md).

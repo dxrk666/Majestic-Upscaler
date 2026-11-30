@@ -1,6 +1,7 @@
 #include "camera_tracker.h"
 #include <algorithm>
 #include <cmath>
+#include <intrin.h>
 #include <smmintrin.h>
 #include <sstream>
 
@@ -8,11 +9,19 @@ namespace gtav_up {
 
 namespace {
 
+inline bool detect_sse41() noexcept {
+    int regs[4] = {};
+    __cpuid(regs, 1);
+    return (regs[2] & (1 << 19)) != 0;
+}
+
+const bool g_has_sse41 = detect_sse41();
+
 #ifdef MAJESTIC_L1_SHADOW
 inline void read_4f(float* dst_aligned16, const float* src, bool is_cached) noexcept {
     if (is_cached) {
         std::memcpy(dst_aligned16, src, 16);
-    } else if ((reinterpret_cast<uintptr_t>(src) & 15u) == 0) {
+    } else if (g_has_sse41 && (reinterpret_cast<uintptr_t>(src) & 15u) == 0) {
         auto* s = reinterpret_cast<const __m128i*>(src);
         auto* d = reinterpret_cast<__m128i*>(dst_aligned16);
         _mm_store_si128(d, _mm_stream_load_si128(const_cast<__m128i*>(s)));
@@ -24,7 +33,7 @@ inline void read_4f(float* dst_aligned16, const float* src, bool is_cached) noex
 inline void read_16f(float* dst_aligned16, const float* src, bool is_cached) noexcept {
     if (is_cached) {
         std::memcpy(dst_aligned16, src, 64);
-    } else if ((reinterpret_cast<uintptr_t>(src) & 15u) == 0) {
+    } else if (g_has_sse41 && (reinterpret_cast<uintptr_t>(src) & 15u) == 0) {
         auto* s = reinterpret_cast<const __m128i*>(src);
         auto* d = reinterpret_cast<__m128i*>(dst_aligned16);
         _mm_store_si128(d + 0, _mm_stream_load_si128(const_cast<__m128i*>(s + 0)));
@@ -38,7 +47,7 @@ inline void read_16f(float* dst_aligned16, const float* src, bool is_cached) noe
 #endif
 
 inline void stream_read_4f(float* dst_aligned16, const float* src) noexcept {
-    if ((reinterpret_cast<uintptr_t>(src) & 15u) == 0) {
+    if (g_has_sse41 && (reinterpret_cast<uintptr_t>(src) & 15u) == 0) {
         auto* s = reinterpret_cast<const __m128i*>(src);
         auto* d = reinterpret_cast<__m128i*>(dst_aligned16);
         _mm_store_si128(d, _mm_stream_load_si128(const_cast<__m128i*>(s)));
@@ -48,7 +57,7 @@ inline void stream_read_4f(float* dst_aligned16, const float* src) noexcept {
 }
 
 inline void stream_read_16f(float* dst_aligned16, const float* src) noexcept {
-    if ((reinterpret_cast<uintptr_t>(src) & 15u) == 0) {
+    if (g_has_sse41 && (reinterpret_cast<uintptr_t>(src) & 15u) == 0) {
         auto* s = reinterpret_cast<const __m128i*>(src);
         auto* d = reinterpret_cast<__m128i*>(dst_aligned16);
         _mm_store_si128(d + 0, _mm_stream_load_si128(const_cast<__m128i*>(s + 0)));
@@ -408,7 +417,8 @@ bool CameraTracker::has_tls_mapped() noexcept {
     return tls_mapped_count_fast != 0;
 }
 
-void CameraTracker::wait_in_flight_unmaps() const noexcept {
+bool CameraTracker::wait_in_flight_unmaps(uint32_t timeout_ms) const noexcept {
+    const ULONGLONG deadline = GetTickCount64() + timeout_ms;
     for (uint32_t spin = 0; ; ++spin) {
         bool any_active = false;
         for (uint32_t s = 0; s < kInFlightStripes; ++s) {
@@ -418,13 +428,15 @@ void CameraTracker::wait_in_flight_unmaps() const noexcept {
             }
         }
         if (!any_active)
-            break;
+            return true;
         if (spin < 256u) {
             _mm_pause();
-        } else if (spin < 4096u) {
+        } else if (spin < 1024u) {
             SwitchToThread();
         } else {
-            break;
+            if (GetTickCount64() >= deadline)
+                return false;
+            Sleep((spin & 15u) == 0u ? 1u : 0u);
         }
     }
 }
@@ -651,6 +663,7 @@ void CameraTracker::reset() {
             s.vp_offset.store(kSecUnprobed, std::memory_order_relaxed);
             s.probes_left.store(0, std::memory_order_relaxed);
             s.last_probe_frame.store(0, std::memory_order_relaxed);
+            s.frame_probes.store(0, std::memory_order_relaxed);
             s.size_bytes.store(0, std::memory_order_relaxed);
             s.vs_slot.store(0, std::memory_order_relaxed);
         }
@@ -812,6 +825,7 @@ void CameraTracker::track_secondary_buffer(uint64_t buffer_handle, uint64_t size
         s.vp_offset.store(kSecUnprobed, std::memory_order_relaxed);
         s.probes_left.store(240, std::memory_order_relaxed);
         s.last_probe_frame.store(0xFFFFFFFFu, std::memory_order_relaxed);
+        s.frame_probes.store(0, std::memory_order_relaxed);
         s.handle.store(buffer_handle, std::memory_order_release);
         if (append_new) {
             sec_count_.store(n + 1, std::memory_order_release);
@@ -1024,20 +1038,23 @@ __declspec(noinline) int32_t CameraTracker::probe_secondary_cb(
     if (s.handle.load(std::memory_order_acquire) != buffer_handle || slot_size_bytes < 64u)
         return kSecIgnored;
 
-    // Probe at most once per live-camera frame (up to 240 frames) so buffers only used when
-    // vehicles/wheels spawn in view are never prematurely marked ignored.
+    // Allow up to 8 probes per frame so shadow/reflection passes earlier in the frame cannot starve
+    // the main wheel/cable draw, while decrementing probes_left only once per frame (240 frames budget).
+    constexpr uint32_t kMaxProbesPerFrame = 8u;
     const uint32_t cur_f = frame_index_.load(std::memory_order_relaxed);
-    if (s.last_probe_frame.exchange(cur_f, std::memory_order_acq_rel) == cur_f)
-        return s.vp_offset.load(std::memory_order_acquire);
-
-    uint32_t left = s.probes_left.load(std::memory_order_relaxed);
-    while (left > 0 && !s.probes_left.compare_exchange_weak(left, left - 1u, std::memory_order_acq_rel, std::memory_order_relaxed)) {}
-    if (left == 0) {
-        int32_t expected = kSecUnprobed;
-        if (s.handle.load(std::memory_order_acquire) == buffer_handle &&
-            s.vp_offset.compare_exchange_strong(expected, kSecIgnored, std::memory_order_acq_rel)) {
-            update_cb_meta(buffer_handle, pack_cb_meta(kCbKindSecIgnored, sec_idx, slot_size_bytes, false, true));
+    if (s.last_probe_frame.exchange(cur_f, std::memory_order_acq_rel) != cur_f) {
+        s.frame_probes.store(1u, std::memory_order_relaxed);
+        uint32_t left = s.probes_left.load(std::memory_order_relaxed);
+        while (left > 0 && !s.probes_left.compare_exchange_weak(left, left - 1u, std::memory_order_acq_rel, std::memory_order_relaxed)) {}
+        if (left == 0) {
+            int32_t expected = kSecUnprobed;
+            if (s.handle.load(std::memory_order_acquire) == buffer_handle &&
+                s.vp_offset.compare_exchange_strong(expected, kSecIgnored, std::memory_order_acq_rel)) {
+                update_cb_meta(buffer_handle, pack_cb_meta(kCbKindSecIgnored, sec_idx, slot_size_bytes, false, true));
+            }
+            return s.vp_offset.load(std::memory_order_acquire);
         }
+    } else if (s.frame_probes.fetch_add(1u, std::memory_order_relaxed) >= kMaxProbesPerFrame) {
         return s.vp_offset.load(std::memory_order_acquire);
     }
 
@@ -1112,7 +1129,9 @@ __declspec(noinline) int32_t CameraTracker::probe_secondary_cb(
         }
     }
 
-    if (off == kSecUnprobed && left <= 1u) {
+    if (off == kSecUnprobed &&
+        s.probes_left.load(std::memory_order_relaxed) == 0u &&
+        s.frame_probes.load(std::memory_order_relaxed) >= kMaxProbesPerFrame) {
         int32_t expected = kSecUnprobed;
         if (s.handle.load(std::memory_order_acquire) == buffer_handle &&
             s.vp_offset.compare_exchange_strong(expected, kSecIgnored, std::memory_order_acq_rel)) {
@@ -1842,10 +1861,45 @@ uint32_t CameraTracker::build_moving_objects(
             if (dot_x < 0.94f || dot_y < 0.94f || dot_z < 0.94f)
                 continue;
 
-            for (uint32_t a = 0; a < cg.count; ++a) {
+            // Pick up to 4 anchor sub-meshes per group (always starting with root_part) to bound
+            // hypothesis pairs to <= 16 instead of 24x24, with immediate early-out on full rigid consensus.
+            auto select_anchors = [](const RigidGroup& grp, uint32_t out_local[4]) -> uint32_t {
+                uint32_t root_loc = 0;
+                for (uint32_t k = 0; k < grp.count; ++k) {
+                    if (grp.parts[k] == grp.root_part) { root_loc = k; break; }
+                }
+                uint32_t n = 0;
+                out_local[n++] = root_loc;
+                if (grp.count <= 4u) {
+                    for (uint32_t k = 0; k < grp.count; ++k) {
+                        if (k != root_loc) out_local[n++] = k;
+                    }
+                } else {
+                    const uint32_t step = grp.count / 3u;
+                    for (uint32_t s = 1; s <= 3u && n < 4u; ++s) {
+                        uint32_t loc = (root_loc + s * step) % grp.count;
+                        bool dup = false;
+                        for (uint32_t q = 0; q < n; ++q) {
+                            if (out_local[q] == loc) { dup = true; break; }
+                        }
+                        if (!dup) out_local[n++] = loc;
+                    }
+                }
+                return n;
+            };
+
+            uint32_t c_anchors[4], p_anchors[4];
+            const uint32_t c_anc_cnt = select_anchors(cg, c_anchors);
+            const uint32_t p_anc_cnt = select_anchors(pg, p_anchors);
+            const uint32_t max_possible_inliers = std::min(cg.count, pg.count);
+            bool exact_consensus_found = false;
+
+            for (uint32_t ai = 0; ai < c_anc_cnt && !exact_consensus_found; ++ai) {
+                const uint32_t a     = c_anchors[ai];
                 const uint32_t c_idx = cg.parts[a];
                 const auto& co = cur_objs[c_idx];
-                for (uint32_t b = 0; b < pg.count; ++b) {
+                for (uint32_t bi = 0; bi < p_anc_cnt && !exact_consensus_found; ++bi) {
+                    const uint32_t b     = p_anchors[bi];
                     const uint32_t p_idx = pg.parts[b];
                     const auto& po = prev_objs[p_idx];
 
@@ -1918,6 +1972,11 @@ uint32_t CameraTracker::build_moving_objects(
                         best_vel[1]  = vy;
                         best_vel[2]  = vz;
                         best_d2      = d2;
+                    }
+
+                    if (inliers == max_possible_inliers &&
+                        (max_possible_inliers == 1u || residual_sum < 0.0004f * static_cast<float>(inliers))) {
+                        exact_consensus_found = true;
                     }
                 }
             }
@@ -2241,9 +2300,16 @@ void CameraTracker::apply_jitter_inplace(float* data, float jx, float jy) {
     total_jittered_.fetch_add(1, std::memory_order_relaxed);
 }
 
-void CameraTracker::commit_frame() {
+void CameraTracker::commit_frame(float frame_time_ms) {
     commit_pending_.store(true, std::memory_order_seq_cst);
-    wait_in_flight_unmaps();
+    if (!wait_in_flight_unmaps(50)) {
+        // Rare preempted worker timeout: never mutate cur_ or flip cur_buf_idx_ while a worker
+        // holds an in-flight stripe; invalidate cur_valid_ and force clean cut on next frame.
+        cur_valid_.store(false, std::memory_order_release);
+        cut_detected_ = true;
+        commit_pending_.store(false, std::memory_order_release);
+        return;
+    }
     {
         std::lock_guard<std::mutex> clock(cam_mutex_);
         std::lock_guard<std::mutex> olock(obj_mutex_);
@@ -2254,7 +2320,9 @@ void CameraTracker::commit_frame() {
                 double dy = cur_.cam_pos[1] - prev_.cam_pos[1];
                 double dz = cur_.cam_pos[2] - prev_.cam_pos[2];
                 double dist2 = dx * dx + dy * dy + dz * dz;
-                cut_detected_ = !(dist2 <= 225.0);
+                const double dt_sec = std::clamp(static_cast<double>(frame_time_ms) * 0.001, 0.003, 0.250);
+                const double max_cam_step = std::clamp(std::max(15.0, 160.0 * dt_sec), 15.0, 40.0);
+                cut_detected_ = !(dist2 <= max_cam_step * max_cam_step);
             } else {
                 cut_detected_ = true;
             }

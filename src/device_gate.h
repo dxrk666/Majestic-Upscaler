@@ -26,7 +26,8 @@ inline bool is_game_swapchain(reshade::api::swapchain* sc) noexcept {
     if (!sc) return false;
     reshade::api::swapchain* cur = g_game_swapchain.load(std::memory_order_relaxed);
     if (cur != nullptr) return cur == sc;
-    return is_game_device(sc->get_device());
+    return is_game_device(sc->get_device()) &&
+           is_game_window(static_cast<HWND>(sc->get_hwnd()));
 }
 
 inline bool is_game_swapchain(reshade::api::effect_runtime* runtime) noexcept {

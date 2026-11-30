@@ -44,8 +44,8 @@ struct Config {
     float taa_strength       = 0.90f;
     float taa_anti_ghost     = 0.50f;
     float taa_anti_flicker   = 0.45f;
-    float taa_sharpness      = 0.25f;
-    float taa_mip_bias       = -0.25f;
+    float taa_sharpness      = 0.20f;
+    float taa_mip_bias       = 0.00f;
 
     // NVIDIA DLSS
     DlssPreset dlss_preset   = DlssPreset::K;

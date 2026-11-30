@@ -103,7 +103,7 @@ public:
 
     uint32_t build_moving_objects(MovingObjectGPU out[kMaxMovingObjectsGPU], float out_union_uv[4], float frame_time_ms = 16.67f) const;
 
-    void commit_frame();
+    void commit_frame(float frame_time_ms = 16.67f);
 
     const CameraFrame& current() const { return cur_; }
     const CameraFrame& previous() const { return prev_; }
@@ -150,6 +150,7 @@ private:
         std::atomic<int32_t>  vp_offset{kSecUnprobed};
         std::atomic<uint32_t> probes_left{0};
         std::atomic<uint32_t> last_probe_frame{0};
+        std::atomic<uint32_t> frame_probes{0};
         std::atomic<uint32_t> size_bytes{0};
         std::atomic<uint32_t> vs_slot{0};
     };
@@ -218,7 +219,7 @@ private:
     void rebuild_cb_table_locked() noexcept;
     void update_cb_meta(uint64_t buffer_handle, uint32_t new_meta) noexcept;
     void advance_cell_gen() noexcept;
-    void wait_in_flight_unmaps() const noexcept;
+    bool wait_in_flight_unmaps(uint32_t timeout_ms = 50) const noexcept;
 
     struct BuildScratch;
 

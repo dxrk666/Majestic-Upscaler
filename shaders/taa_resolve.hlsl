@@ -67,12 +67,14 @@ float Luma(float3 c)
 float3 ToneMap(float3 c)
 {
     float3 s = SanitizeHDR(c);
-    return s / (1.0f + max(Luma(s), 0.0f));
+    float  m = max(s.r, max(s.g, s.b));
+    return s / (1.0f + m);
 }
 
 float3 InvToneMap(float3 c)
 {
-    return c / max(1.0f - max(Luma(c), 0.0f), 1e-4f);
+    float m = max(c.r, max(c.g, c.b));
+    return c / max(1.0f - m, 1e-4f);
 }
 
 float3 SampleTonemappedCatmullRom(Texture2D<float4> tex, float2 uv)
@@ -274,26 +276,43 @@ void main(uint3 dtid : SV_DispatchThreadID)
 
     float speed     = length(mvPx);
     float antiGhost = saturate(g_AntiGhost);
+    float stillness = saturate(1.0f - speed * 4.0f) * (1.0f - disocc) * (1.0f - reactive);
+
     float staticGam = lerp(1.45f, 0.85f, antiGhost);
     float motionGam = lerp(0.85f, 0.55f, antiGhost);
     float tightT    = saturate(speed * 0.045f + reactive * 0.55f + disocc * 0.85f);
     float gamma     = lerp(staticGam, motionGam, tightT);
+    // On genuinely stationary pixels, relax variance clipping toward the full 3x3 box so
+    // frame-to-frame Halton jitter in the 3x3 neighborhood cannot slice converged 1-px detail.
+    gamma          += stillness * (0.45f + 0.45f * saturate(g_AntiFlicker));
 
-    float3 aabbMin = max(minRound, mean - gamma * stddev);
-    float3 aabbMax = min(maxRound, mean + gamma * stddev);
+    float3 clampMin = lerp(minRound, minBox, stillness);
+    float3 clampMax = lerp(maxRound, maxBox, stillness);
+    float3 aabbMin  = max(clampMin, mean - gamma * stddev);
+    float3 aabbMax  = min(clampMax, mean + gamma * stddev);
 
-    float3 histYCoCg = RGBToYCoCg(histTM);
-    histYCoCg = ClipAABB(aabbMin, aabbMax, curYCoCg, histYCoCg);
+    float3 rawHistYCoCg = RGBToYCoCg(histTM);
+    float3 histYCoCg    = ClipAABB(aabbMin, aabbMax, curYCoCg, rawHistYCoCg);
+    // Drop calm-stillness damping immediately if history was clipped (e.g. sudden lighting/headlight change)
+    float  clipDist     = length(rawHistYCoCg - histYCoCg);
+    float  calmStill    = stillness * saturate(1.0f - clipDist * 12.0f);
 
     float baseAlpha   = clamp(1.0f - g_Strength, 0.03f, 0.50f);
     float flickerMask = (1.0f - disocc) * (1.0f - reactive);
     float lumaDiff    = abs(curYCoCg.x - histYCoCg.x) / max(max(curYCoCg.x, histYCoCg.x), 0.15f);
     float flickerMul  = lerp(1.0f, 1.0f - 0.55f * saturate(lumaDiff * 1.5f), saturate(g_AntiFlicker) * flickerMask);
 
+    // Gaussian sub-pixel sample weight centered on (px + 0.5) + steady-state convergence over
+    // multiple 16-phase Halton cycles eliminates ±0.5 px jitter bleed on static textured surfaces
+    // while keeping motion/disocclusion responsiveness 100% unchanged (calmStill == 0 in motion).
+    float jitDist2    = dot(g_JitterPx, g_JitterPx);
+    float jitWeight   = exp(-2.4f * jitDist2);
+    float stillMul    = lerp(1.0f, lerp(0.45f, 0.22f, saturate(g_AntiFlicker)) * jitWeight, calmStill);
+
     float speedBoost  = saturate(speed * 0.015f) * lerp(0.08f, 0.22f, antiGhost);
     float disoccAlpha = disocc * lerp(0.60f, 0.92f, antiGhost);
     float reactAlpha  = reactive * 0.68f;
-    float alpha       = saturate(max(baseAlpha * flickerMul + speedBoost, max(disoccAlpha, reactAlpha)));
+    float alpha       = saturate(max(baseAlpha * flickerMul * stillMul + speedBoost, max(disoccAlpha, reactAlpha)));
 
     float3 curFinalYCoCg = curYCoCg;
     if (alpha > 0.15f)

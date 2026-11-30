@@ -209,8 +209,8 @@ static void config_save_locked() {
     g_cfg.taa_strength     = sanitize_float(g_cfg.taa_strength,     0.50f, 0.97f,  0.90f);
     g_cfg.taa_anti_ghost   = sanitize_float(g_cfg.taa_anti_ghost,   0.00f, 1.00f,  0.50f);
     g_cfg.taa_anti_flicker = sanitize_float(g_cfg.taa_anti_flicker, 0.00f, 1.00f,  0.45f);
-    g_cfg.taa_sharpness    = sanitize_float(g_cfg.taa_sharpness,    0.00f, 1.00f,  0.25f);
-    g_cfg.taa_mip_bias     = sanitize_float(g_cfg.taa_mip_bias,    -3.00f, 0.50f, -0.25f);
+    g_cfg.taa_sharpness    = sanitize_float(g_cfg.taa_sharpness,    0.00f, 1.00f,  0.20f);
+    g_cfg.taa_mip_bias     = sanitize_float(g_cfg.taa_mip_bias,    -3.00f, 0.50f,  0.00f);
     g_cfg.dlss_sharpness   = sanitize_float(g_cfg.dlss_sharpness,   0.00f, 1.00f,  0.15f);
     g_cfg.dlss_lod_bias    = sanitize_float(g_cfg.dlss_lod_bias,   -3.00f, 0.50f,  0.00f);
     g_cfg.fsr_stability    = sanitize_float(g_cfg.fsr_stability,    0.00f, 1.00f,  0.05f);
@@ -374,7 +374,7 @@ struct ProfilePreset {
 
 static constexpr ProfilePreset kProfiles[4] = {
     // 0: Quality
-    { DlssPreset::K, 0.15f,  0.00f,  0.05f, 1.00f, 0.15f,  0.00f,  0.92f, 0.45f, 0.55f, 0.20f, -0.15f,  true, true, true,  true  },
+    { DlssPreset::K, 0.15f,  0.00f,  0.05f, 1.00f, 0.15f,  0.00f,  0.92f, 0.45f, 0.55f, 0.20f,  0.00f,  true, true, true,  true  },
     // 1: Balanced
     { DlssPreset::K, 0.22f, -0.25f,  0.15f, 1.00f, 0.22f, -0.25f,  0.90f, 0.55f, 0.45f, 0.25f, -0.25f,  true, true, true,  true  },
     // 2: Night & Rain

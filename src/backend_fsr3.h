@@ -11,6 +11,7 @@ class BackendFSR3 {
 public:
     bool init(D3D12Interop& interop, const std::filesystem::path& addon_dir);
     void release_context(D3D12Interop& interop);
+    void reset_failure_state() { clear_fail_latch(); }
     void shutdown(D3D12Interop& interop);
 
     bool is_available() const { return loaded_ && ffx_create_ != nullptr; }

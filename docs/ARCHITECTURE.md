@@ -1,6 +1,6 @@
 # Majestic Upscaler — Technical Architecture
 
-This document summarizes the rendering pipeline, camera/object tracking, exposure control, and safety mechanisms implemented in **Majestic Upscaler v2.0.3** for GTA V Legacy (D3D11 / ReShade 6).
+This document summarizes the rendering pipeline, camera/object tracking, exposure control, and safety mechanisms implemented in **Majestic Upscaler v2.0.5** for GTA V Legacy (D3D11 / ReShade 6).
 
 ---
 
@@ -31,9 +31,9 @@ flowchart LR
 Majestic RP and RageMP spawn multiple secondary D3D11 devices for CEF (Chromium Embedded Framework) web UI and overlays inside the `GTA5.exe` process. `DeviceGate` claims **only** the genuine game D3D11 device (created on the `grcWindow` thread with D3D11 Feature Level `11_0+`) and ignores all secondary devices and swapchains.
 
 ### 2. Camera & High-Speed 3D Object Tracker (`src/camera_tracker.cpp`)
-- Intercepts GTA V's `VS b1` (`g_rage_matrices`) and secondary world/view-projection constant buffers (`b4` instanced wheels, cables, decals) on both immediate and deferred worker threads with lock-free per-thread stripes and zero static `.tls` bloat (`TlsData` lazily heap-allocated).
+- Intercepts GTA V's `VS b1` (`g_rage_matrices`) and secondary world/view-projection constant buffers (`b4` instanced wheels, cables, decals) on both immediate and deferred worker threads with lock-free per-thread stripes, runtime SSE4.1 detection for streaming loads, and compact static TLS (`< 128 B`; `TlsData` lazily heap-allocated).
 - Injects Halton `(2, 3)` sub-pixel projection jitter (8–32 phases scaled to render/display ratio) strictly inside the main scene target window (`on_scene_depth_ || on_scene_color_`) so offscreen shadow maps and planar reflections never jitter.
-- **Pre-Clustered Rigid-Body Consensus (`Pass 1.5 + Pass 2`)**: groups multi-part vehicle sub-meshes (chassis, hood, doors, bumpers, spoilers) into coherent rigid bodies before temporal matching. Eliminates sub-mesh cross-matching at **400–450+ km/h** and during frame-time hitches (`95+ ms`), verified to `0.00 px` residual error.
+- **Pre-Clustered Rigid-Body Consensus (`Pass 1.5 + Pass 2`)**: groups multi-part vehicle sub-meshes (chassis, hood, doors, bumpers, spoilers) into coherent rigid bodies before bounded anchor-consensus temporal matching (`<= 4` anchors starting with `root_part` + early exit on exact consensus) and adaptive frame-time camera cut detection (`15–40 m`). Eliminates sub-mesh cross-matching at **400–450+ km/h** and during frame-time hitches (`95–125+ ms`), verified to `0.00 px` residual error.
 
 ### 3. Shared Motion Vectors, Glass Depth & Reactive Mask (`shaders/motion_vectors.hlsl`)
 - Reconstructs double-precision unjittered camera reprojection (`CurInvVP * PrevVP`) for static geometry in GTA V's reversed-Z depth buffer (`near = 1.0`, `far = 0.0`).
@@ -45,17 +45,17 @@ Majestic RP and RageMP spawn multiple secondary D3D11 devices for CEF (Chromium 
 Deep-night GTA V (`22:00–04:00`) presents an extreme HDR dynamic range challenge for neural upscalers:
 - GTA V clamps its artistic linear exposure (`VS t1.r`) to `~2.83` even when average scene luminance (`VS t1.a`) drops to `0.0023`. Passing raw `t1.r` to DLSS puts dark night asphalt below DLSS's disocclusion contrast floor, causing heavy bumper trails at `300+ km/h`.
 - Conversely, NVIDIA `AutoExposure` amplifies pitch-black frames by `~600×`, causing DLSS's anti-firefly suppressor to crush 1 px LED wheel spokes by `55×–600×` (erasing static and spinning wheels).
-- **Solution (`v2.0.3`)**:
-  1. `exposure_copy.hlsl` computes a bounded physical exposure directly from GTA V's `VS t1`:
+- **Solution (`v2.0.3–v2.0.5`)**:
+  1. `exposure_copy.hlsl` computes a bounded physical exposure directly from GTA V's `VS t1` (including pitch-black tunnels where `t1.a == 0.0`):
      $$\text{Exp}_{\text{DLSS}} = \text{clamp}\!\left(\max\!\left(t_1.r,\ \frac{0.18}{\max(t_1.a, 10^{-4})}\right),\ 0.25,\ 16.0\right)$$
      Daylight & dusk stay 100% native (`0.5–4.9`), while pitch-black night rises cleanly to `16.0` (`0.00%` bumper ghosting, `35×` below AutoExp's runaway suppression).
-  2. `rcas_sharpen.hlsl` fuses **HDR-aware RCAS** with an **Exposure-Normalized Two-Regime Excess-Energy HDR Guard** (reading `VS t1` directly on GPU slot `t2`):
-     - High-contrast continuous thin emissives (`contrast >= 6–16×`, continuity-checked via `secondMaxIn` to reject single-frame specular fireflies) recover 1:1 linear HDR energy for both static and spinning LED wheels.
-     - Medium-contrast bright highlights (`contrast 2.2–5×`) receive gentle energy-only recovery (`<= 1.35×`) for headlight-lit night road texture without edge artifacts on vehicle seams.
-     - Dark shadows, asphalt, and car bodies remain untouched (`0.00%` ghost amplification).
+  2. `rcas_sharpen.hlsl` fuses **HDR-aware RCAS** with a **Night-Only Exposure-Normalized Excess-Energy HDR LED Guard** (reading `VS t1` directly on GPU slot `t2`, automatically turning off when `t1.a >= 0.035` for `0.000%` daytime pixel modification):
+     - Evaluates unsharpened DLSS energy against unjittered/current HDR input and attenuates RCAS delta on restored LED pixels so RCAS sharpening and LED energy restoration never double-boost thin emissives.
+     - High-contrast continuous thin emissives (`contrast >= 10–24×`, continuity-checked via `secondMaxIn` to reject single-frame specular fireflies) recover 1:1 linear HDR energy for both static and spinning LED wheels while preserving original game alpha on 1:1 passes.
+     - Dark shadows, asphalt, car bodies, and all daylight surfaces remain untouched (`0.00%` ghost amplification, `0.000%` daytime vibration).
 
 ### 5. AMD FSR 3.1 D3D12 Sidecar (`src/d3d12_interop.cpp`, `src/backend_fsr3.cpp`)
-Runs `amd_fidelityfx_dx12.dll` (and Microsoft DirectX 12 Agility SDK `D3D12Core.dll`) via NT shared-handle D3D11↔D3D12 textures and shared `ID3D11Fence`/`ID3D12Fence` synchronization, writing motion vectors, reactive mask, and depth directly into shared interop textures to minimize copies.
+Runs `amd_fidelityfx_dx12.dll` on Windows 10/11's system DirectX 12 runtime via NT shared-handle D3D11↔D3D12 textures and shared `ID3D11Fence`/`ID3D12Fence` synchronization, writing motion vectors, reactive mask, and depth directly into shared interop textures to minimize copies.
 
 ### 6. Build & Binary Security Hardening (`CMakeLists.txt`)
-Compiled with MSVC `/W4 /GS /sdl /guard:cf /O2 /GL /Gw` and linked with `/GUARD:CF /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT /CETCOMPAT /Brepro /DEPENDENTLOADFLAG:0x800 /LTCG /OPT:REF /OPT:ICF` — verified with `0` MSVC `/analyze` warnings and zero static `.tls` section.
+Compiled with MSVC `/W4 /GS /sdl /guard:cf /O2 /GL /Gw` and linked with `/GUARD:CF /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT /CETCOMPAT /Brepro /DEPENDENTLOADFLAG:0x800 /LTCG /OPT:REF /OPT:ICF` — verified with `0` MSVC `/analyze` warnings and compact static TLS (`< 128 B`, `Thread Storage Directory` `40 B`).

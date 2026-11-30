@@ -14,90 +14,73 @@ namespace {
 thread_local uint32_t             g_state_guard_depth = 0;
 thread_local ID3D11DeviceContext* g_state_guard_ctx   = nullptr;
 
-// Self-contained graphics-pipeline state guard used for direct-to-RTV fullscreen PS passes
-// (RCAS at 1:1 and Downsample at Frame Scaling < 1.0).
-struct D3D11GraphicsGuard {
-    ID3D11DeviceContext* ctx = nullptr;
-    D3D11StateGuard      om_cs_guard;
-    ComPtr<ID3D11VertexShader>       vs;
-    ComPtr<ID3D11PixelShader>        ps;
-    ComPtr<ID3D11GeometryShader>     gs;
-    ComPtr<ID3D11HullShader>         hs;
-    ComPtr<ID3D11DomainShader>       ds;
-    ComPtr<ID3D11InputLayout>        il;
-    D3D11_PRIMITIVE_TOPOLOGY         topo = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
-    ComPtr<ID3D11RasterizerState>    rs;
-    UINT                             num_vp = 16;
-    D3D11_VIEWPORT                   vps[16]{};
-    ComPtr<ID3D11BlendState>         bs;
-    FLOAT                            blend_factor[4]{};
-    UINT                             sample_mask = 0xFFFFFFFFu;
-    ComPtr<ID3D11DepthStencilState>  dss;
-    UINT                             stencil_ref = 0;
-    ComPtr<ID3D11ShaderResourceView> ps_srvs[16];
-    ComPtr<ID3D11Buffer>             ps_cb0;
-    ComPtr<ID3D11SamplerState>       ps_smp0;
-
-    explicit D3D11GraphicsGuard(ID3D11DeviceContext* c) : ctx(c), om_cs_guard(c) {
-        if (!ctx) return;
-        ctx->VSGetShader(&vs, nullptr, nullptr);
-        ctx->PSGetShader(&ps, nullptr, nullptr);
-        ctx->GSGetShader(&gs, nullptr, nullptr);
-        ctx->HSGetShader(&hs, nullptr, nullptr);
-        ctx->DSGetShader(&ds, nullptr, nullptr);
-        ctx->HSSetShader(nullptr, nullptr, 0);
-        ctx->DSSetShader(nullptr, nullptr, 0);
-        ctx->IAGetInputLayout(&il);
-        ctx->IAGetPrimitiveTopology(&topo);
-        ctx->RSGetState(&rs);
-        ctx->RSGetViewports(&num_vp, vps);
-        ctx->OMGetBlendState(&bs, blend_factor, &sample_mask);
-        ctx->OMGetDepthStencilState(&dss, &stencil_ref);
-        ID3D11ShaderResourceView* srvs[16] = {};
-        ctx->PSGetShaderResources(0, 16, srvs);
-        for (int i = 0; i < 16; ++i) ps_srvs[i].Attach(srvs[i]);
-        ctx->PSGetConstantBuffers(0, 1, &ps_cb0);
-        ctx->PSGetSamplers(0, 1, &ps_smp0);
-
-        // Unbind all 16 PS SRV slots to prevent RTV/SRV hazard on any slot
-        ID3D11ShaderResourceView* null_srvs[16] = {};
-        ctx->PSSetShaderResources(0, 16, null_srvs);
-    }
-
-    ~D3D11GraphicsGuard() {
-        if (!ctx) return;
-        // Unbind our RTV before restoring PS SRVs
-        ID3D11RenderTargetView* null_rtv = nullptr;
-        ctx->OMSetRenderTargets(1, &null_rtv, nullptr);
-
-        ID3D11ShaderResourceView* srvs[16] = {};
-        for (int i = 0; i < 16; ++i) srvs[i] = ps_srvs[i].Get();
-        ctx->PSSetShaderResources(0, 16, srvs);
-        ID3D11Buffer* cb0 = ps_cb0.Get();
-        ctx->PSSetConstantBuffers(0, 1, &cb0);
-        ID3D11SamplerState* smp0 = ps_smp0.Get();
-        ctx->PSSetSamplers(0, 1, &smp0);
-
-        ctx->OMSetBlendState(bs.Get(), blend_factor, sample_mask);
-        ctx->OMSetDepthStencilState(dss.Get(), stencil_ref);
-        ctx->RSSetState(rs.Get());
-        ctx->RSSetViewports(num_vp, num_vp ? vps : nullptr);
-        ctx->IASetInputLayout(il.Get());
-        ctx->IASetPrimitiveTopology(topo);
-        ctx->DSSetShader(ds.Get(), nullptr, 0);
-        ctx->HSSetShader(hs.Get(), nullptr, 0);
-        ctx->GSSetShader(gs.Get(), nullptr, 0);
-        ctx->PSSetShader(ps.Get(), nullptr, 0);
-        ctx->VSSetShader(vs.Get(), nullptr, 0);
-    }
-
-    D3D11GraphicsGuard(const D3D11GraphicsGuard&) = delete;
-    D3D11GraphicsGuard& operator=(const D3D11GraphicsGuard&) = delete;
-    D3D11GraphicsGuard(D3D11GraphicsGuard&&) = delete;
-    D3D11GraphicsGuard& operator=(D3D11GraphicsGuard&&) = delete;
-};
-
 } // namespace
+
+D3D11GraphicsGuard::D3D11GraphicsGuard(ID3D11DeviceContext* c) : ctx(c), om_cs_guard(c) {
+    if (!ctx) return;
+    ctx->VSGetShader(&vs, nullptr, nullptr);
+    ctx->PSGetShader(&ps, nullptr, nullptr);
+    ctx->GSGetShader(&gs, nullptr, nullptr);
+    ctx->HSGetShader(&hs, nullptr, nullptr);
+    ctx->DSGetShader(&ds, nullptr, nullptr);
+    ctx->HSSetShader(nullptr, nullptr, 0);
+    ctx->DSSetShader(nullptr, nullptr, 0);
+    ctx->IAGetInputLayout(&il);
+    ctx->IAGetPrimitiveTopology(&topo);
+    ctx->RSGetState(&rs);
+    ctx->RSGetViewports(&num_vp, vps);
+    ctx->RSGetScissorRects(&num_sc, scs);
+    ctx->OMGetBlendState(&bs, blend_factor, &sample_mask);
+    ctx->OMGetDepthStencilState(&dss, &stencil_ref);
+
+    ID3D11ShaderResourceView* srvs[16] = {};
+    ctx->PSGetShaderResources(0, 16, srvs);
+    for (int i = 0; i < 16; ++i) ps_srvs[i].Attach(srvs[i]);
+
+    ID3D11Buffer* cbs[14] = {};
+    ctx->PSGetConstantBuffers(0, 14, cbs);
+    for (int i = 0; i < 14; ++i) ps_cbs[i].Attach(cbs[i]);
+
+    ID3D11SamplerState* smps[16] = {};
+    ctx->PSGetSamplers(0, 16, smps);
+    for (int i = 0; i < 16; ++i) ps_smps[i].Attach(smps[i]);
+
+    // Unbind all 16 PS SRV slots to prevent RTV/SRV hazard on any slot
+    ID3D11ShaderResourceView* null_srvs[16] = {};
+    ctx->PSSetShaderResources(0, 16, null_srvs);
+}
+
+D3D11GraphicsGuard::~D3D11GraphicsGuard() {
+    if (!ctx) return;
+    // Unbind our RTV before restoring PS SRVs
+    ID3D11RenderTargetView* null_rtv = nullptr;
+    ctx->OMSetRenderTargets(1, &null_rtv, nullptr);
+
+    ID3D11ShaderResourceView* srvs[16] = {};
+    for (int i = 0; i < 16; ++i) srvs[i] = ps_srvs[i].Get();
+    ctx->PSSetShaderResources(0, 16, srvs);
+
+    ID3D11Buffer* cbs[14] = {};
+    for (int i = 0; i < 14; ++i) cbs[i] = ps_cbs[i].Get();
+    ctx->PSSetConstantBuffers(0, 14, cbs);
+
+    ID3D11SamplerState* smps[16] = {};
+    for (int i = 0; i < 16; ++i) smps[i] = ps_smps[i].Get();
+    ctx->PSSetSamplers(0, 16, smps);
+
+    ctx->OMSetBlendState(bs.Get(), blend_factor, sample_mask);
+    ctx->OMSetDepthStencilState(dss.Get(), stencil_ref);
+    ctx->RSSetState(rs.Get());
+    ctx->RSSetViewports(num_vp, num_vp ? vps : nullptr);
+    ctx->RSSetScissorRects(num_sc, num_sc ? scs : nullptr);
+    ctx->IASetInputLayout(il.Get());
+    ctx->IASetPrimitiveTopology(topo);
+    ctx->DSSetShader(ds.Get(), nullptr, 0);
+    ctx->HSSetShader(hs.Get(), nullptr, 0);
+    ctx->GSSetShader(gs.Get(), nullptr, 0);
+    ctx->PSSetShader(ps.Get(), nullptr, 0);
+    ctx->VSSetShader(vs.Get(), nullptr, 0);
+}
 
 D3D11StateGuard::D3D11StateGuard(ID3D11DeviceContext* c) : ctx(c) {
     if (!ctx) return;
@@ -227,11 +210,10 @@ struct alignas(16) SharpenCB {
     float sharpness;
     float hdr_restore;
     uint32_t render_size[2];
-    float jitter_px[2];
     uint32_t has_exposure;
-    float pad[3];
+    float pad;
 };
-static_assert(sizeof(SharpenCB) == 48, "SharpenCB must match HLSL SharpenParams");
+static_assert(sizeof(SharpenCB) == 32, "SharpenCB must match HLSL SharpenParams");
 
 struct alignas(16) DownsampleCB {
     uint32_t dst_size[2];
@@ -284,6 +266,19 @@ bool BackendTAA::is_hdr_format(DXGI_FORMAT fmt) noexcept {
     }
 }
 
+static bool is_typeless_format(DXGI_FORMAT fmt) noexcept {
+    switch (fmt) {
+        case DXGI_FORMAT_R32G32B32A32_TYPELESS:
+        case DXGI_FORMAT_R16G16B16A16_TYPELESS:
+        case DXGI_FORMAT_R10G10B10A2_TYPELESS:
+        case DXGI_FORMAT_R8G8B8A8_TYPELESS:
+        case DXGI_FORMAT_B8G8R8A8_TYPELESS:
+            return true;
+        default:
+            return false;
+    }
+}
+
 static DXGI_FORMAT format_copy_family(DXGI_FORMAT fmt) noexcept {
     switch (fmt) {
         case DXGI_FORMAT_R32G32B32A32_TYPELESS:
@@ -315,7 +310,13 @@ bool BackendTAA::is_copy_compatible_format(DXGI_FORMAT a, DXGI_FORMAT b) noexcep
     if (a == b) return true;
     const DXGI_FORMAT fa = format_copy_family(a);
     const DXGI_FORMAT fb = format_copy_family(b);
-    return (fa != DXGI_FORMAT_UNKNOWN && fa == fb);
+    if (fa == DXGI_FORMAT_UNKNOWN || fa != fb)
+        return false;
+    // Allow raw CopyResource only when one side is TYPELESS, or between identical-bit-layout UNORM/UNORM_SRGB.
+    // Never bit-copy FLOAT <-> UNORM (e.g. R16G16B16A16_FLOAT vs R16G16B16A16_UNORM).
+    if (is_typeless_format(a) || is_typeless_format(b))
+        return true;
+    return (fa == DXGI_FORMAT_R8G8B8A8_TYPELESS || fa == DXGI_FORMAT_B8G8R8A8_TYPELESS);
 }
 
 DXGI_FORMAT BackendTAA::to_depth_srv_format(DXGI_FORMAT fmt) {
@@ -662,7 +663,8 @@ bool BackendTAA::generate_motion_vectors(
     bool compute_disocc,
     ID3D11UnorderedAccessView* override_mv_uav,
     ID3D11UnorderedAccessView* override_reactive_uav,
-    ID3D11UnorderedAccessView* override_depth_uav) {
+    ID3D11UnorderedAccessView* override_depth_uav,
+    ID3D11Texture2D* exposure_tex) {
 
     ID3D11UnorderedAccessView* mv_uav = override_mv_uav ? override_mv_uav : motion_uav_.Get();
     if (!ready_ || !ctx || !mv_uav || !depth_srv || render_w == 0 || render_h == 0) return false;
@@ -720,6 +722,19 @@ bool BackendTAA::generate_motion_vectors(
     const bool has_prev_d    = disocc_on && depth_hist_valid_ && !reset && cam.has_previous() && (depth_hist_srv_[prev_d_idx] != nullptr);
     ID3D11UnorderedAccessView* depth_uav = override_depth_uav ? override_depth_uav : (disocc_on ? depth_hist_uav_[cur_d_idx].Get() : nullptr);
 
+    ID3D11ShaderResourceView* exp_srv = nullptr;
+    if (reactive_on && exposure_tex) {
+        if (exp_src_cached_.Get() == exposure_tex && exp_src_srv_) {
+            exp_srv = exp_src_srv_.Get();
+        } else {
+            ComPtr<ID3D11Device> dev;
+            ctx->GetDevice(&dev);
+            if (dev) {
+                exp_srv = get_or_create_exposure_srv(dev.Get(), exposure_tex);
+            }
+        }
+    }
+
     cb->render_size[0]       = static_cast<float>(render_w);
     cb->render_size[1]       = static_cast<float>(render_h);
     cb->inv_render_size[0]   = 1.0f / static_cast<float>(render_w);
@@ -734,7 +749,7 @@ bool BackendTAA::generate_motion_vectors(
     cb->objects_uv_bounds[3] = union_uv[3];
     cb->reset                = (reset || !cam.has_previous()) ? 1u : 0u;
     cb->object_count         = obj_count;
-    cb->reactive_enabled     = reactive_on ? 1u : 0u;
+    cb->reactive_enabled     = (reactive_on ? 1u : 0u) | ((reactive_on && exp_srv != nullptr) ? 2u : 0u);
     cb->has_pre_glass_depth  = has_pre_glass ? 1u : 0u;
     cb->copy_depth           = (depth_uav != nullptr) ? 1u : 0u;
     cb->disocc_enabled       = disocc_on ? 1u : 0u;
@@ -749,7 +764,8 @@ bool BackendTAA::generate_motion_vectors(
             depth_srv,
             post_alpha_depth_srv ? post_alpha_depth_srv : depth_srv,
             scene_srv,
-            has_prev_d ? depth_hist_srv_[prev_d_idx].Get() : nullptr
+            has_prev_d ? depth_hist_srv_[prev_d_idx].Get() : nullptr,
+            exp_srv
         };
         ID3D11UnorderedAccessView* uavs[] = {
             mv_uav,
@@ -760,7 +776,7 @@ bool BackendTAA::generate_motion_vectors(
 
         ctx->CSSetShader(motion_cs_.Get(), nullptr, 0);
         ctx->CSSetConstantBuffers(0, 2, cbs);
-        ctx->CSSetShaderResources(0, 4, srvs);
+        ctx->CSSetShaderResources(0, 5, srvs);
         ctx->CSSetUnorderedAccessViews(0, 4, uavs, nullptr);
         ctx->Dispatch((render_w + 7) / 8, (render_h + 7) / 8, 1);
     }
@@ -846,6 +862,24 @@ bool BackendTAA::resolve(
     return true;
 }
 
+ID3D11ShaderResourceView* BackendTAA::get_or_create_exposure_srv(ID3D11Device* dev, ID3D11Texture2D* exposure_tex) {
+    if (!dev || !exposure_tex) return nullptr;
+    if (exp_src_cached_.Get() != exposure_tex || !exp_src_srv_) {
+        exp_src_srv_.Reset();
+        exp_src_cached_.Reset();
+        D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
+        sd.Format                    = DXGI_FORMAT_R32G32B32A32_FLOAT;
+        sd.ViewDimension             = D3D11_SRV_DIMENSION_TEXTURE2D;
+        sd.Texture2D.MostDetailedMip = 0;
+        sd.Texture2D.MipLevels       = 1;
+        if (SUCCEEDED(dev->CreateShaderResourceView(exposure_tex, &sd, &exp_src_srv_)) ||
+            SUCCEEDED(dev->CreateShaderResourceView(exposure_tex, nullptr, &exp_src_srv_))) {
+            exp_src_cached_ = exposure_tex;
+        }
+    }
+    return exp_src_srv_.Get();
+}
+
 bool BackendTAA::sharpen(
     ID3D11Device* dev,
     ID3D11DeviceContext* ctx,
@@ -857,7 +891,6 @@ bool BackendTAA::sharpen(
     ID3D11ShaderResourceView** out_srv,
     ID3D11ShaderResourceView* orig_color_srv,
     uint32_t render_w, uint32_t render_h,
-    float jitter_px_x, float jitter_px_y,
     float hdr_restore,
     ID3D11Texture2D* exposure_tex) {
 
@@ -886,23 +919,9 @@ bool BackendTAA::sharpen(
         sharp_w_ = width; sharp_h_ = height; sharp_fmt_ = uav_fmt;
     }
 
-    ID3D11ShaderResourceView* exp_srv = nullptr;
-    if (do_hdr && exposure_tex) {
-        if (exp_src_cached_.Get() != exposure_tex || !exp_src_srv_) {
-            exp_src_srv_.Reset();
-            exp_src_cached_.Reset();
-            D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
-            sd.Format                    = DXGI_FORMAT_R32G32B32A32_FLOAT;
-            sd.ViewDimension             = D3D11_SRV_DIMENSION_TEXTURE2D;
-            sd.Texture2D.MostDetailedMip = 0;
-            sd.Texture2D.MipLevels       = 1;
-            if (SUCCEEDED(dev->CreateShaderResourceView(exposure_tex, &sd, &exp_src_srv_)) ||
-                SUCCEEDED(dev->CreateShaderResourceView(exposure_tex, nullptr, &exp_src_srv_))) {
-                exp_src_cached_ = exposure_tex;
-            }
-        }
-        exp_srv = exp_src_srv_.Get();
-    }
+    ID3D11ShaderResourceView* exp_srv = (do_hdr && exposure_tex)
+        ? get_or_create_exposure_srv(dev, exposure_tex)
+        : nullptr;
 
     D3D11_MAPPED_SUBRESOURCE mapped{};
     if (FAILED(ctx->Map(cb_sharpen_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
@@ -914,10 +933,8 @@ bool BackendTAA::sharpen(
     cb->hdr_restore    = do_hdr ? hdr_restore : 0.0f;
     cb->render_size[0] = do_hdr ? render_w : width;
     cb->render_size[1] = do_hdr ? render_h : height;
-    cb->jitter_px[0]   = jitter_px_x;
-    cb->jitter_px[1]   = jitter_px_y;
     cb->has_exposure   = (exp_srv != nullptr) ? 1u : 0u;
-    cb->pad[0] = cb->pad[1] = cb->pad[2] = 0.0f;
+    cb->pad            = 0.0f;
     ctx->Unmap(cb_sharpen_.Get(), 0);
 
     D3D11StateGuard guard(ctx);
@@ -1057,10 +1074,8 @@ bool BackendTAA::sharpen_to_rtv(
     cb->hdr_restore    = 0.0f;
     cb->render_size[0] = width;
     cb->render_size[1] = height;
-    cb->jitter_px[0]   = 0.0f;
-    cb->jitter_px[1]   = 0.0f;
     cb->has_exposure   = 0u;
-    cb->pad[0] = cb->pad[1] = cb->pad[2] = 0.0f;
+    cb->pad            = 0.0f;
     ctx->Unmap(cb_sharpen_.Get(), 0);
 
     D3D11GraphicsGuard gguard(ctx);
@@ -1083,7 +1098,10 @@ bool BackendTAA::sharpen_to_rtv(
     ID3D11Buffer* cb0 = cb_sharpen_.Get();
     ctx->PSSetConstantBuffers(0, 1, &cb0);
     ctx->PSSetShaderResources(0, 1, &input_srv);
-    ctx->Draw(3, 0);
+    {
+        ScopedUpscaleDrawGuard draw_guard;
+        ctx->Draw(3, 0);
+    }
     return true;
 }
 
@@ -1123,7 +1141,10 @@ bool BackendTAA::downsample_to_rtv(
     ID3D11SamplerState* smp0 = linear_clamp_.Get();
     ctx->PSSetSamplers(0, 1, &smp0);
     ctx->PSSetShaderResources(0, 1, &src_srv);
-    ctx->Draw(3, 0);
+    {
+        ScopedUpscaleDrawGuard draw_guard;
+        ctx->Draw(3, 0);
+    }
     return true;
 }
 

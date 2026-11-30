@@ -165,4 +165,18 @@ inline std::filesystem::path get_addon_directory(HMODULE hmod) {
     return std::filesystem::current_path();
 }
 
+// Re-entrancy guard shared between UpscalerEngine::on_draw and BackendTAA direct-to-RTV Draw(3, 0)
+inline bool& tls_upscale_draw_flag() noexcept {
+    static thread_local bool active = false;
+    return active;
+}
+
+struct ScopedUpscaleDrawGuard {
+    bool prev;
+    ScopedUpscaleDrawGuard() noexcept : prev(tls_upscale_draw_flag()) { tls_upscale_draw_flag() = true; }
+    ~ScopedUpscaleDrawGuard() noexcept { tls_upscale_draw_flag() = prev; }
+    ScopedUpscaleDrawGuard(const ScopedUpscaleDrawGuard&) = delete;
+    ScopedUpscaleDrawGuard& operator=(const ScopedUpscaleDrawGuard&) = delete;
+};
+
 } // namespace gtav_up

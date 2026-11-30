@@ -33,6 +33,9 @@ public:
     void shutdown();
 
     bool is_ready() const { return ready_; }
+    bool has_state() const {
+        return ready_ || init_failed_ || dev12_ != nullptr || d3d12_mod_ != nullptr || fence_event_ != nullptr;
+    }
     const std::string& last_error() const { return last_error_; }
 
     ID3D12Device*              device12() const { return dev12_.Get(); }

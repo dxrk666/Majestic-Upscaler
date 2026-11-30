@@ -1,10 +1,34 @@
 #include "backend_dlss.h"
 #include "backend_taa.h"
 #include "generated/exposure_copy_cs.h"
+#include <shlobj.h>
 #include <sstream>
 #include <winver.h>
 
 namespace gtav_up {
+
+static std::wstring resolve_ngx_data_dir(const std::filesystem::path& fallback_dir) {
+    PWSTR local_app_data = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local_app_data)) && local_app_data) {
+        std::filesystem::path p = std::filesystem::path(local_app_data) / L"MajesticUpscaler" / L"ngx";
+        CoTaskMemFree(local_app_data);
+        std::error_code ec;
+        std::filesystem::create_directories(p, ec);
+        if (!ec) return p.wstring();
+    } else if (local_app_data) {
+        CoTaskMemFree(local_app_data);
+    }
+
+    wchar_t tmp_buf[MAX_PATH + 1] = {};
+    DWORD tlen = GetTempPathW(MAX_PATH, tmp_buf);
+    if (tlen > 0 && tlen < MAX_PATH) {
+        std::filesystem::path p = std::filesystem::path(tmp_buf) / L"MajesticUpscaler" / L"ngx";
+        std::error_code ec;
+        std::filesystem::create_directories(p, ec);
+        if (!ec) return p.wstring();
+    }
+    return fallback_dir.wstring();
+}
 
 static std::string query_module_version(const wchar_t* module_name) {
     HMODULE mod = GetModuleHandleW(module_name);
@@ -167,7 +191,7 @@ bool BackendDLSS::init(ID3D11Device* dev, const std::filesystem::path& addon_dir
     common_info.PathListInfo.Path   = path_ptrs.data();
     common_info.PathListInfo.Length = static_cast<unsigned int>(path_ptrs.size());
 
-    std::wstring data_path = addon_dir.wstring();
+    std::wstring data_path = resolve_ngx_data_dir(addon_dir);
     NVSDK_NGX_Result res = NVSDK_NGX_Result_Fail;
     if (pInitProjectID_) {
         res = pInitProjectID_("a0f57b54-1daf-4934-90ae-c4035c19df04",
@@ -457,8 +481,11 @@ void BackendDLSS::release_feature(ID3D11Device* dev, ID3D11DeviceContext* ctx) {
 
 void BackendDLSS::shutdown(ID3D11Device* dev, ID3D11DeviceContext* ctx) {
     ID3D11Device* target_dev = dev ? dev : dev_;
+    const bool had_feature = (dlss_handle_ != nullptr);
     release_feature(target_dev, ctx);
-    wait_d3d11_gpu_idle(target_dev, ctx);
+    if (ngx_initialized_ && !had_feature) {
+        wait_d3d11_gpu_idle(target_dev, ctx);
+    }
     exp_copy_cs_.Reset();
     game_exp_failed_ = false;
     clear_fail_latch();
@@ -570,7 +597,7 @@ bool BackendDLSS::ensure_feature(
 
     NVSDK_NGX_Result res = NVSDK_NGX_Result_Fail;
     {
-        D3D11StateGuard guard(ctx);
+        D3D11GraphicsGuard guard(ctx);
         res = pCreateFeat_(ctx, NVSDK_NGX_Feature_SuperSampling, eval_params_, &dlss_handle_);
         if ((!NVSDK_NGX_SUCCEED(res) || !dlss_handle_) &&
             quality != NVSDK_NGX_PerfQuality_Value_MaxQuality) {
@@ -665,7 +692,7 @@ bool BackendDLSS::evaluate(
     }
 
     auto dispatch_eval = [&](bool auto_exp, bool force_reset) -> NVSDK_NGX_Result {
-        D3D11StateGuard guard(ctx);
+        D3D11GraphicsGuard guard(ctx);
 
         eval_params_->Set("Color",           static_cast<ID3D11Resource*>(color_in));
         eval_params_->Set("Output",          static_cast<ID3D11Resource*>(out_tex_.Get()));

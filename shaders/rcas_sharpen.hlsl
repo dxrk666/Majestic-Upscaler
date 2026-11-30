@@ -9,11 +9,10 @@ cbuffer SharpenParams : register(b0)
 {
     uint2  g_Size;        // Output (display) resolution
     float  g_Sharpness;   // [0.0 .. 1.0]
-    float  g_HdrRestore;  // [0.0 .. 1.0] (1.0 for DLSS AutoExp + HDR LED Guard, 0.0 otherwise)
+    float  g_HdrRestore;  // [0.0 .. 1.0] (1.0 for DLSS + HDR LED Guard, 0.0 otherwise)
     uint2  g_RenderSize;  // Input (render) resolution (may be < g_Size when Frame Scaling < 1.0)
-    float2 g_JitterPx;    // Current frame jitter in render pixels
     uint   g_HasExposure; // 1 if g_GameExposure (t2) is bound
-    float3 g_Pad;
+    float  g_Pad;
 };
 
 Texture2D<float4>   g_Input        : register(t0); // Upscaled/AA color (g_Size)
@@ -49,8 +48,12 @@ float Luma(float3 c)
     return dot(c, float3(0.2126f, 0.7152f, 0.0722f));
 }
 
-float3 RestoreThinHdrEmissive(int2 px, float3 colOut)
+float3 RestoreThinHdrEmissive(
+    int2 px, float3 colOut,
+    bool hasCross, float crossB, float crossD, float crossF, float crossH,
+    out float appliedGain)
 {
+    appliedGain = 1.0f;
     if (g_HasExposure == 0u)
         return colOut;
 
@@ -59,16 +62,17 @@ float3 RestoreThinHdrEmissive(int2 px, float3 colOut)
     {
         float4 g = g_GameExposure.Load(int3(0, 0, 0));
         uint rBits = asuint(g.r);
-        if (((rBits & 0x7F800000u) != 0x7F800000u) && g.r >= 0.05f)
+        bool rOk   = ((rBits & 0x7F800000u) != 0x7F800000u) && (g.r >= 0.01f);
+        if (rOk)
             expScale = clamp(g.r, 0.25f, 16.0f);
 
         uint aBits = asuint(g.a);
-        if (((aBits & 0x7F800000u) != 0x7F800000u) && g.a >= 1e-5f && g.a < 100.0f)
+        if (rOk && ((aBits & 0x7F800000u) != 0x7F800000u) && g.a >= 0.0f && g.a < 100.0f)
         {
             // Auto-disable in daylight, overcast, shade, and bright sunset (scene luma >= 0.035):
             // AdaptiveExp stays near native GTA V exposure so DLSS preserves LEDs natively and
             // all textures stay bit-exact (0.000% modification, zero vibration).
-            // Smoothly ramps in across late dusk (0.035 -> 0.012) and runs at 1.0 in deep night.
+            // Smoothly ramps in across late dusk (0.035 -> 0.012) and runs at 1.0 in deep night & tunnels (g.a >= 0).
             nightWeight = 1.0f - smoothstep(0.012f, 0.035f, g.a);
         }
     }
@@ -83,14 +87,17 @@ float3 RestoreThinHdrEmissive(int2 px, float3 colOut)
         return colOut;
 
     int2   maxInP    = max(int2(g_RenderSize) - 1, int2(0, 0));
+    int2   maxOutP   = max(int2(g_Size) - 1, int2(0, 0));
     float2 fOutSize  = max(float2(g_Size), float2(1.0f, 1.0f));
     float2 fInSize   = max(float2(g_RenderSize), float2(1.0f, 1.0f));
     float2 scaleToIn = fInSize / fOutSize;
     float2 outPerIn  = fOutSize / fInSize;
     float2 invOutSz  = 1.0f / fOutSize;
+    bool   is1to1    = (g_Size.x == g_RenderSize.x && g_Size.y == g_RenderSize.y);
 
     // Anchor 3x3 input window without jitter-offset hopping so neighborhood bounds stay frame-stable
-    int2   inC       = clamp(int2(floor((float2(px) + 0.5f) * scaleToIn)), int2(0, 0), maxInP);
+    int2   inC       = is1to1 ? clamp(px, int2(0, 0), maxInP)
+                              : clamp(int2(floor((float2(px) + 0.5f) * scaleToIn)), int2(0, 0), maxInP);
     float2 outCenter = float2(px) + 0.5f;
 
     float sumIn = 0.0f, maxIn = 0.0f, secMaxIn = 0.0f, minIn = 1e9f;
@@ -117,9 +124,28 @@ float3 RestoreThinHdrEmissive(int2 px, float3 colOut)
             }
             minIn = min(minIn, Li);
 
-            // Exact render-pixel-matched footprint on post-DLSS output (handles 1:1 and Frame Scaling < 1.0 identically)
-            float2 outUv = (outCenter + float2(dx, dy) * outPerIn) * invOutSz;
-            float Lo = Luma(SanitizeHDR(g_Input.SampleLevel(g_LinearClamp, outUv, 0).rgb));
+            float Lo;
+            if (is1to1)
+            {
+                if (dx == 0 && dy == 0)
+                    Lo = curL;
+                else if (hasCross && dx == 0 && dy == -1)
+                    Lo = crossB;
+                else if (hasCross && dx == -1 && dy == 0)
+                    Lo = crossD;
+                else if (hasCross && dx == 1 && dy == 0)
+                    Lo = crossF;
+                else if (hasCross && dx == 0 && dy == 1)
+                    Lo = crossH;
+                else
+                    Lo = Luma(SanitizeHDR(g_Input.Load(int3(clamp(px + int2(dx, dy), int2(0, 0), maxOutP), 0)).rgb));
+            }
+            else
+            {
+                // Exact render-pixel-matched footprint on post-DLSS output for Frame Scaling < 1.0
+                float2 outUv = (outCenter + float2(dx, dy) * outPerIn) * invOutSz;
+                Lo = Luma(SanitizeHDR(g_Input.SampleLevel(g_LinearClamp, outUv, 0).rgb));
+            }
             sumOut += Lo;
             maxOut = max(maxOut, Lo);
             minOut = min(minOut, Lo);
@@ -150,7 +176,7 @@ float3 RestoreThinHdrEmissive(int2 px, float3 colOut)
         return colOut;
 
     // Scale-invariant relative prominence on DLSS anti-aliased shape (zero hardcoded linear offsets, zero halos)
-    float relPos   = (curL - minOut) / max(exMaxOut, 1e-5f);
+    float relPos   = saturate((curL - minOut) / max(exMaxOut, 1e-5f));
     float featureW = smoothstep(0.06f, 0.26f, relPos);
     if (featureW <= 0.001f)
         return colOut;
@@ -171,6 +197,7 @@ float3 RestoreThinHdrEmissive(int2 px, float3 colOut)
     float emissiveGain = clamp(min(emissiveWant, peakGain * 1.05f), 1.0f, maxCap);
 
     float gain = 1.0f + (emissiveGain - 1.0f) * visGate * emissiveGate * suppressGate * featureW * nightWeight * saturate(g_HdrRestore);
+    appliedGain = gain;
 
     float newL = minOut + (curL - minOut) * gain;
     float mult = newL / max(curL, 1e-5f);
@@ -184,9 +211,13 @@ void main(uint3 dtid : SV_DispatchThreadID)
     if (px.x >= g_Size.x || px.y >= g_Size.y)
         return;
 
-    int2 maxP = max(int2(g_Size) - 1, int2(0, 0));
+    int2 maxP     = max(int2(g_Size) - 1, int2(0, 0));
     float4 center = g_Input.Load(int3(px, 0));
-    float3 result = SanitizeHDR(center.rgb);
+    float3 origOut = SanitizeHDR(center.rgb);
+    float3 rcasDelta = float3(0.0f, 0.0f, 0.0f);
+
+    bool  hasCross = false;
+    float crossB = 0.0f, crossD = 0.0f, crossF = 0.0f, crossH = 0.0f;
 
     if (g_Sharpness > 0.001f)
     {
@@ -195,9 +226,15 @@ void main(uint3 dtid : SV_DispatchThreadID)
         float3 f = SanitizeHDR(g_Input.Load(int3(clamp(int2(px) + int2( 1,  0), int2(0, 0), maxP), 0)).rgb);
         float3 h = SanitizeHDR(g_Input.Load(int3(clamp(int2(px) + int2( 0,  1), int2(0, 0), maxP), 0)).rgb);
 
+        hasCross = true;
+        crossB = Luma(b);
+        crossD = Luma(d);
+        crossF = Luma(f);
+        crossH = Luma(h);
+
         float3 bt = ToneMapRGB(b);
         float3 dt = ToneMapRGB(d);
-        float3 et = ToneMapRGB(result);
+        float3 et = ToneMapRGB(origOut);
         float3 ft = ToneMapRGB(f);
         float3 ht = ToneMapRGB(h);
 
@@ -222,14 +259,25 @@ void main(uint3 dtid : SV_DispatchThreadID)
         float noise = 1.0f - 0.5f * saturate(abs(nz) / range);
         w *= noise;
 
-        float3 resT = clamp((w * (bt + dt + ft + ht) + et) / (4.0f * w + 1.0f), 0.0f, 0.9999f);
-        result = clamp(InvToneMapRGB(resT), 0.0f, 65504.0f);
+        float3 resT    = clamp((w * (bt + dt + ft + ht) + et) / (4.0f * w + 1.0f), 0.0f, 0.9999f);
+        float3 rcasOut = clamp(InvToneMapRGB(resT), 0.0f, 65504.0f);
+        rcasDelta      = rcasOut - origOut;
     }
 
+    float3 result = origOut + rcasDelta;
     if (g_HdrRestore > 0.001f)
     {
-        result = RestoreThinHdrEmissive(int2(px), result);
+        float ledGain = 1.0f;
+        float3 ledOut = RestoreThinHdrEmissive(int2(px), origOut, hasCross, crossB, crossD, crossF, crossH, ledGain);
+        float rcasAtten = 1.0f - saturate((ledGain - 1.0f) * 0.5f);
+        result = clamp(ledOut + rcasDelta * rcasAtten, 0.0f, 65504.0f);
     }
 
-    g_Output[px] = float4(result, center.a);
+    float outAlpha = center.a;
+    if (g_HdrRestore > 0.001f && g_Size.x == g_RenderSize.x && g_Size.y == g_RenderSize.y)
+    {
+        outAlpha = g_OrigColor.Load(int3(px, 0)).a;
+    }
+
+    g_Output[px] = float4(result, outAlpha);
 }
