@@ -1,0 +1,125 @@
+name: Build & Verify Majestic Upscaler
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-x64:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC x64 Developer Environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Compile all 9 HLSL SM 5.0 shaders (/O3 /WX)
+        shell: cmd
+        run: scripts\build_shaders.bat
+
+      - name: Configure CMake (Release x64, Public Build)
+        shell: pwsh
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DMAJESTIC_DEV_CAPTURE=OFF
+
+      - name: Build Release Majestic_Upscaler.addon64
+        shell: pwsh
+        run: cmake --build build --config Release --parallel
+
+      - name: Verify PE Hardening & Zero Forbidden Imports
+        shell: pwsh
+        run: |
+          $bin = "build\Release\Majestic_Upscaler.addon64"
+          if (-not (Test-Path $bin)) { throw "Binary missing: $bin" }
+
+          $hdr = dumpbin /headers $bin | Out-String
+          foreach ($flag in @("Dynamic base", "High Entropy Virtual Addresses", "NX compatible", "Control Flow Guard", "CET compatible")) {
+            if ($hdr -notmatch [regex]::Escape($flag)) {
+              throw "Missing PE hardening flag: $flag"
+            }
+          }
+          if ($hdr -match "\.tls\s+name") {
+            throw "Unexpected .tls section in addon64 binary!"
+          }
+
+          $imp = dumpbin /imports $bin | Out-String
+          foreach ($bad in @("WS2_32.dll", "WINHTTP.dll", "WININET.dll", "ReadProcessMemory", "WriteProcessMemory", "SendInput")) {
+            if ($imp -match [regex]::Escape($bad)) {
+              throw "Forbidden security import detected: $bad"
+            }
+          }
+          Write-Host "PE hardening & security import audit PASSED!"
+
+      - name: Package Clean Archive & Generate SHA256SUMS
+        shell: pwsh
+        run: |
+          $out = "dist"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item "build\Release\Majestic_Upscaler.addon64" "$out\Majestic_Upscaler.addon64" -Force
+
+          $cleanDir = "$out\clean_stage"
+          New-Item -ItemType Directory -Force -Path $cleanDir | Out-Null
+          Copy-Item "build\Release\Majestic_Upscaler.addon64" "$cleanDir\" -Force
+          Copy-Item "LICENSE" "$cleanDir\LICENSE.txt" -Force
+          Copy-Item "THIRD_PARTY_NOTICES.md" "$cleanDir\THIRD_PARTY_NOTICES.md" -Force
+          Copy-Item "SECURITY.md" "$cleanDir\SECURITY.md" -Force
+
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "ci" }
+          $cleanZip = "$out\Majestic_Upscaler_${tag}_Clean_NoProprietaryDLLs.zip"
+          Compress-Archive -Path "$cleanDir\*" -DestinationPath $cleanZip -Force
+          Remove-Item -Recurse -Force $cleanDir
+
+          $files = @(
+            "$out\Majestic_Upscaler.addon64",
+            $cleanZip
+          )
+          $lines = foreach ($f in $files) {
+            $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $(Split-Path $f -Leaf)"
+          }
+          $lines | Set-Content -Path "$out\SHA256SUMS-ci.txt" -Encoding ascii
+          Get-Content "$out\SHA256SUMS-ci.txt"
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Majestic_Upscaler_x64
+          path: |
+            dist/Majestic_Upscaler.addon64
+            dist/*_Clean_NoProprietaryDLLs.zip
+            dist/SHA256SUMS-ci.txt
+
+      - name: Attach Fresh Binary to Tag Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $exists = $true
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) { $exists = $false }
+
+          if (-not $exists) {
+            gh release create $tag `
+              "dist\Majestic_Upscaler.addon64" `
+              "dist\Majestic_Upscaler_${tag}_Clean_NoProprietaryDLLs.zip" `
+              "dist\SHA256SUMS-ci.txt" `
+              --title "Majestic Upscaler $tag" `
+              --generate-notes
+          } else {
+            gh release upload $tag `
+              "dist\Majestic_Upscaler.addon64" `
+              "dist\Majestic_Upscaler_${tag}_Clean_NoProprietaryDLLs.zip" `
+              "dist\SHA256SUMS-ci.txt" `
+              --clobber
+          }
