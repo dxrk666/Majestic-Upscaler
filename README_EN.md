@@ -6,7 +6,7 @@
 
 ### ReShade 6 Add-on: NVIDIA DLSS · AMD FSR 3.1 · Built-in TAA for GTA V Legacy (SP, FiveM, alt:V, Majestic RP)
 
-[![Build](https://github.com/dxrk666/Majestic-Upscaler/actions/workflows/build.yml/badge.svg)](https://github.com/dxrk666/Majestic-Upscaler/actions/workflows/build.yml)
+[![CI Build](https://img.shields.io/github/actions/workflow/status/dxrk666/Majestic-Upscaler/build.yml?branch=main&style=for-the-badge&label=CI%20Build)](https://github.com/dxrk666/Majestic-Upscaler/actions/workflows/build.yml)
 [![Version](https://img.shields.io/badge/release-v2.0.4-E81C5A?style=for-the-badge)](https://github.com/dxrk666/Majestic-Upscaler/releases/latest)
 [![Platform](https://img.shields.io/badge/GTA%20V%20Legacy-D3D11%20x64-1D2230?style=for-the-badge)](https://github.com/dxrk666/Majestic-Upscaler)
 [![ReShade](https://img.shields.io/badge/ReShade-6.7.3%2B%20(Full%20Add--on)-1ACE86?style=for-the-badge)](https://reshade.me/)
