@@ -1015,7 +1015,8 @@ void UpscalerEngine::on_bind_render_targets_and_depth_stencil(
 
             float aspect_d = (display_h_ > 0) ? (float(display_w_) / float(display_h_)) : 1.777f;
             float aspect_r = float(desc.texture.width) / float(desc.texture.height);
-            if (std::fabs(aspect_r - aspect_d) < 0.25f) {
+            // Accept native aspect and stretched aspect modes (e.g. 5:4 / 4:3 on 16:9) while rejecting ~1.0 square auxiliary targets
+            if (std::fabs(aspect_r - aspect_d) < 0.25f || (aspect_d > 1.15f && aspect_r >= 1.12f && aspect_r <= 4.50f)) {
                 auto* tex = reinterpret_cast<ID3D11Texture2D*>(depth_res.handle);
                 if (scene_depth_.Get() != tex) {
                     scene_depth_ = tex;
@@ -1475,10 +1476,24 @@ void UpscalerEngine::handle_postfx_trigger(ID3D11DeviceContext* ctx) {
         return;
     }
 
+    resolve_scene_color(ctx, scene_tex.Get(), t5_srv.Get(), scene_desc, false);
+}
+
+void UpscalerEngine::resolve_scene_color(
+    ID3D11DeviceContext* ctx,
+    ID3D11Texture2D* scene_tex,
+    ID3D11ShaderResourceView* t5_srv,
+    const D3D11_TEXTURE2D_DESC& scene_desc,
+    bool from_composite_fallback) {
+
+    const Config& cfg = config_get();
+
     if (!first_trigger_logged_) {
         first_trigger_logged_ = true;
         std::ostringstream oss;
-        oss << "first post-FX trigger: shader 0x" << std::hex << cur_ps_hash_ << std::dec
+        oss << (from_composite_fallback ? "first composite-fallback trigger (Post FX Normal): shader 0x"
+                                        : "first post-FX trigger: shader 0x")
+            << std::hex << cur_ps_hash_ << std::dec
             << " scene=" << render_w_ << "x" << render_h_
             << " display=" << display_w_ << "x" << display_h_;
         log_info(oss.str());
@@ -1508,10 +1523,13 @@ void UpscalerEngine::handle_postfx_trigger(ID3D11DeviceContext* ctx) {
     bool need_disocc   = (cfg.debug_view == TaaDebugView::Disocclusion) ||
                          (!debug_active && cfg.depth_disocclusion && cfg.mode == AAMode::TAA);
 
+    const float render_aspect  = static_cast<float>(render_w_) / static_cast<float>(render_h_);
+    const float display_aspect = (display_h_ > 0) ? (static_cast<float>(display_w_) / static_cast<float>(display_h_)) : render_aspect;
     const bool can_upscale = (!debug_active && cfg.mode != AAMode::TAA &&
                               display_w_ > 0 && display_h_ > 0 &&
                               render_w_ <= display_w_ && render_h_ <= display_h_ &&
-                              (render_w_ < display_w_ || render_h_ < display_h_));
+                              (render_w_ < display_w_ || render_h_ < display_h_) &&
+                              std::fabs(render_aspect - display_aspect) < 0.08f);
     uint32_t out_w = can_upscale ? display_w_ : render_w_;
     uint32_t out_h = can_upscale ? display_h_ : render_h_;
 
@@ -1560,7 +1578,7 @@ void UpscalerEngine::handle_postfx_trigger(ID3D11DeviceContext* ctx) {
     bool reset = camera_.cut_detected() || !camera_.has_previous();
 
     // Step 1: Generate camera + 3D vehicle/ped motion vectors + optional reactive + optional depth copy + optional disocclusion
-    if (!taa_.generate_motion_vectors(ctx, depth_srv, post_depth_srv, t5_srv.Get(),
+    if (!taa_.generate_motion_vectors(ctx, depth_srv, post_depth_srv, t5_srv,
                                       camera_, cfg, render_w_, render_h_, frame_time_ms_, reset,
                                       need_reactive, need_disocc,
                                       direct_mv_uav, direct_reactive_uav, direct_depth_uav)) {
@@ -1579,7 +1597,7 @@ void UpscalerEngine::handle_postfx_trigger(ID3D11DeviceContext* ctx) {
     if (!debug_active && cfg.mode == AAMode::DLSS) {
         if (dlss_.init(dev11_, addon_dir_)) {
             backend_ok = dlss_.evaluate(
-                dev11_, ctx, scene_tex.Get(), depth_tex, taa_.motion_tex(), exposure_tex_.Get(),
+                dev11_, ctx, scene_tex, depth_tex, taa_.motion_tex(), exposure_tex_.Get(),
                 render_w_, render_h_, out_w, out_h, scene_desc.Format,
                 camera_, cfg, reset, &final_tex, &final_srv);
         }
@@ -1587,7 +1605,7 @@ void UpscalerEngine::handle_postfx_trigger(ID3D11DeviceContext* ctx) {
         if (d3d12_.is_ready() && fsr3_.is_available()) {
             const bool direct_reactive_written = direct_d3d12_inputs && (direct_reactive_uav != nullptr);
             backend_ok = fsr3_.evaluate(
-                dev11_, ctx, d3d12_, scene_tex.Get(), depth_srv, taa_.motion_tex(), taa_.reactive_tex(),
+                dev11_, ctx, d3d12_, scene_tex, depth_srv, taa_.motion_tex(), taa_.reactive_tex(),
                 render_w_, render_h_, out_w, out_h, scene_desc.Format,
                 camera_, cfg, frame_time_ms_, reset, direct_d3d12_inputs, direct_reactive_written,
                 &final_tex, &final_srv);
@@ -1605,7 +1623,7 @@ void UpscalerEngine::handle_postfx_trigger(ID3D11DeviceContext* ctx) {
         const bool taa_disocc   = cfg.depth_disocclusion || cfg.debug_view == TaaDebugView::Disocclusion;
         if (direct_d3d12_inputs || (taa_disocc && !need_disocc) || (taa_reactive && !need_reactive)) {
             if (!taa_.ensure_motion_target(dev11_, render_w_, render_h_, taa_reactive, taa_disocc) ||
-                !taa_.generate_motion_vectors(ctx, depth_srv, post_depth_srv, t5_srv.Get(),
+                !taa_.generate_motion_vectors(ctx, depth_srv, post_depth_srv, t5_srv,
                                               camera_, cfg, render_w_, render_h_, frame_time_ms_, reset,
                                               taa_reactive, taa_disocc)) {
                 if (timed) { ctx->End(tslot.ts_end.Get()); ctx->End(tslot.disjoint.Get()); }
@@ -1615,7 +1633,7 @@ void UpscalerEngine::handle_postfx_trigger(ID3D11DeviceContext* ctx) {
             active_mv_tex = taa_.motion_tex();
         }
         if (taa_.ensure_taa_targets(dev11_, render_w_, render_h_, scene_desc.Format)) {
-            backend_ok = taa_.resolve(ctx, scene_tex.Get(), t5_srv.Get(), depth_srv, camera_, cfg, reset);
+            backend_ok = taa_.resolve(ctx, scene_tex, t5_srv, depth_srv, camera_, cfg, reset);
             if (backend_ok) {
                 final_tex = taa_.resolved_tex();
                 final_srv = taa_.resolved_srv();
@@ -1632,7 +1650,7 @@ void UpscalerEngine::handle_postfx_trigger(ID3D11DeviceContext* ctx) {
     sync_cached_statuses();
 
 #ifdef MAJESTIC_DEV_CAPTURE
-    if (capture_.capture_frame(dev11_, ctx, scene_tex.Get(), final_tex,
+    if (capture_.capture_frame(dev11_, ctx, scene_tex, final_tex,
                                depth_srv, post_depth_srv, active_mv_tex, exposure_tex_.Get(),
                                render_w_, render_h_, out_w, out_h,
                                active_backend_, camera_, cfg, frame_time_ms_, reset)) {
@@ -1644,7 +1662,7 @@ void UpscalerEngine::handle_postfx_trigger(ID3D11DeviceContext* ctx) {
     (void)active_mv_tex;
 #endif
 
-    // Step 3 & Step 4: Optional RCAS + Fused HDR LED Guard, and delivery back to GTA V
+    // Step 3 & Step 4: Optional RCAS + Fused Night-Only HDR LED Guard, and delivery back to GTA V
     const bool need_rcas      = (active_backend_ != AAMode::FSR3) && (cfg.active_sharpness() > 0.001f) && !debug_active;
     const bool need_hdr_guard = (active_backend_ == AAMode::DLSS) &&
                                 cfg.hdr_led_guard && !debug_active && (t5_srv != nullptr);
@@ -1655,7 +1673,7 @@ void UpscalerEngine::handle_postfx_trigger(ID3D11DeviceContext* ctx) {
         if (need_rcas && !need_hdr_guard) {
             // Zero-copy direct-to-RTV RCAS straight into GTA V's scene_tex (only when t5_srv is not read)
             delivered_directly = taa_.sharpen_to_rtv(
-                dev11_, ctx, final_srv, scene_tex.Get(), render_w_, render_h_,
+                dev11_, ctx, final_srv, scene_tex, render_w_, render_h_,
                 scene_desc.Format, rcas_amt);
             if (delivered_directly) {
                 taa_.release_sharpen_target();
@@ -1668,7 +1686,7 @@ void UpscalerEngine::handle_postfx_trigger(ID3D11DeviceContext* ctx) {
                 ID3D11ShaderResourceView* sharp_srv = nullptr;
                 if (taa_.sharpen(dev11_, ctx, final_srv, out_w, out_h, scene_desc.Format,
                                  rcas_amt, &sharp_tex, &sharp_srv,
-                                 need_hdr_guard ? t5_srv.Get() : nullptr,
+                                 need_hdr_guard ? t5_srv : nullptr,
                                  render_w_, render_h_,
                                  camera_.jitter_px_x(), camera_.jitter_px_y(),
                                  need_hdr_guard ? 1.0f : 0.0f,
@@ -1683,9 +1701,9 @@ void UpscalerEngine::handle_postfx_trigger(ID3D11DeviceContext* ctx) {
             D3D11_TEXTURE2D_DESC final_desc{};
             final_tex->GetDesc(&final_desc);
             if (BackendTAA::is_copy_compatible_format(scene_desc.Format, final_desc.Format)) {
-                ctx->CopyResource(scene_tex.Get(), final_tex);
+                ctx->CopyResource(scene_tex, final_tex);
             } else {
-                taa_.downsample_to_rtv(dev11_, ctx, final_srv, scene_tex.Get(), render_w_, render_h_, scene_desc.Format);
+                taa_.downsample_to_rtv(dev11_, ctx, final_srv, scene_tex, render_w_, render_h_, scene_desc.Format);
             }
         }
 
@@ -1703,7 +1721,7 @@ void UpscalerEngine::handle_postfx_trigger(ID3D11DeviceContext* ctx) {
             ID3D11ShaderResourceView* sharp_srv = nullptr;
             if (taa_.sharpen(dev11_, ctx, final_srv, out_w, out_h, scene_desc.Format,
                              rcas_amt, &sharp_tex, &sharp_srv,
-                             need_hdr_guard ? t5_srv.Get() : nullptr,
+                             need_hdr_guard ? t5_srv : nullptr,
                              render_w_, render_h_,
                              camera_.jitter_px_x(), camera_.jitter_px_y(),
                              need_hdr_guard ? 1.0f : 0.0f,
@@ -1717,10 +1735,10 @@ void UpscalerEngine::handle_postfx_trigger(ID3D11DeviceContext* ctx) {
 
         // Zero-copy direct-to-RTV bilinear downsample into GTA V's render-res scene_tex:
         // Eliminates down_tex allocation and CopyResource while keeping GPU timing & bloom/DOF dejittering exact
-        if (taa_.downsample_to_rtv(dev11_, ctx, final_srv, scene_tex.Get(), render_w_, render_h_, scene_desc.Format)) {
+        if (taa_.downsample_to_rtv(dev11_, ctx, final_srv, scene_tex, render_w_, render_h_, scene_desc.Format)) {
             taa_.release_downsample_target();
         } else {
-            taa_.downsample_to_scene(dev11_, ctx, final_srv, scene_tex.Get(), render_w_, render_h_, scene_desc.Format);
+            taa_.downsample_to_scene(dev11_, ctx, final_srv, scene_tex, render_w_, render_h_, scene_desc.Format);
         }
         last_scene_tex_          = scene_tex;
         upscaled_tex_            = final_tex;
@@ -1750,7 +1768,7 @@ void UpscalerEngine::handle_postfx_trigger(ID3D11DeviceContext* ctx) {
         imm_cmd_native_.store(reinterpret_cast<uint64_t>(ctx), std::memory_order_release);
     }
     if (scene_depth_handle_ != 0) {
-        const uint64_t sc_h = reinterpret_cast<uint64_t>(scene_tex.Get());
+        const uint64_t sc_h = reinterpret_cast<uint64_t>(scene_tex);
         if (sc_h != 0 && sc_h != confirmed_scene_color_[0]) {
             confirmed_scene_color_[1] = confirmed_scene_color_[0];
             confirmed_scene_color_[0] = sc_h;
@@ -1792,6 +1810,35 @@ bool UpscalerEngine::handle_upscale_chain(
                             oss << "exposure texture learned from composite VS t1: " << ed.Width << "x" << ed.Height;
                             log_info(oss.str());
                         }
+                    }
+                }
+            }
+        }
+
+        // Post FX = Normal (or rain-stop transition) fallback: if the half-res bloom trigger did not fire
+        // this frame, resolve directly before GTA V's composite tonemap draw using PS t5 scene color.
+        if (!resolved_this_frame_.load(std::memory_order_relaxed) &&
+            in_scene_window_.load(std::memory_order_relaxed) &&
+            ready_.load(std::memory_order_acquire) &&
+            render_w_ > 0 && render_h_ > 0 &&
+            config_get().mode != AAMode::Off) {
+
+            ComPtr<ID3D11ShaderResourceView> t5_srv;
+            ctx->PSGetShaderResources(5, 1, &t5_srv);
+            if (t5_srv) {
+                ComPtr<ID3D11Resource> t5_res;
+                t5_srv->GetResource(&t5_res);
+                ComPtr<ID3D11Texture2D> scene_tex;
+                if (t5_res && SUCCEEDED(t5_res.As(&scene_tex)) &&
+                    scene_tex.Get() != scene_depth_.Get() &&
+                    scene_tex.Get() != pre_glass_depth_.Get()) {
+                    D3D11_TEXTURE2D_DESC scene_desc{};
+                    scene_tex->GetDesc(&scene_desc);
+                    if (scene_desc.SampleDesc.Count > 1) {
+                        msaa_detected_.store(true, std::memory_order_relaxed);
+                    } else if (scene_desc.Width == render_w_ && scene_desc.Height == render_h_ &&
+                               BackendTAA::to_depth_srv_format(scene_desc.Format) == DXGI_FORMAT_UNKNOWN) {
+                        resolve_scene_color(ctx, scene_tex.Get(), t5_srv.Get(), scene_desc, true);
                     }
                 }
             }

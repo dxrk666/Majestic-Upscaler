@@ -117,6 +117,11 @@ private:
     };
 
     void handle_postfx_trigger(ID3D11DeviceContext* ctx);
+    void resolve_scene_color(ID3D11DeviceContext* ctx,
+                             ID3D11Texture2D* scene_tex,
+                             ID3D11ShaderResourceView* t5_srv,
+                             const D3D11_TEXTURE2D_DESC& scene_desc,
+                             bool from_composite_fallback);
     bool handle_upscale_chain(ID3D11DeviceContext* ctx, bool is_composite,
                               uint32_t count, uint32_t instance_count,
                               uint32_t first_vertex_or_index, int32_t vertex_offset,

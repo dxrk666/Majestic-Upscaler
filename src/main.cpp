@@ -6,10 +6,10 @@
 
 #ifdef MAJESTIC_DEV_CAPTURE
 extern "C" __declspec(dllexport) const char* NAME        = "Majestic Upscaler";
-extern "C" __declspec(dllexport) const char* DESCRIPTION = "Majestic Upscaler v2.0.3-dev by D666 — NVIDIA DLSS / AMD FSR 3.1 / Reference TAA (Dev Capture)";
+extern "C" __declspec(dllexport) const char* DESCRIPTION = "Majestic Upscaler v2.0.4-dev by D666 — NVIDIA DLSS / AMD FSR 3.1 / Built-in TAA (Dev Capture)";
 #else
 extern "C" __declspec(dllexport) const char* NAME        = "Majestic Upscaler";
-extern "C" __declspec(dllexport) const char* DESCRIPTION = "Majestic Upscaler v2.0.3 by D666 — NVIDIA DLSS / AMD FSR 3.1 / Reference TAA for GTA V Legacy";
+extern "C" __declspec(dllexport) const char* DESCRIPTION = "Majestic Upscaler v2.0.4 by D666 — NVIDIA DLSS / AMD FSR 3.1 / Built-in TAA for GTA V Legacy";
 #endif
 
 using namespace gtav_up;
@@ -125,9 +125,9 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved) {
             reshade::register_overlay(nullptr, draw_ui_overlay);
             reshade::register_overlay("Majestic Upscaler", draw_ui_overlay);
 #ifdef MAJESTIC_DEV_CAPTURE
-            log_info("Loaded Majestic Upscaler v2.0.3-dev by D666 (DLSS / FSR 3.1 / Reference TAA, F11 raw capture enabled).");
+            log_info("Loaded Majestic Upscaler v2.0.4-dev by D666 (DLSS / FSR 3.1 / Built-in TAA, F11 raw capture enabled).");
 #else
-            log_info("Loaded Majestic Upscaler v2.0.3 by D666 (DLSS / FSR 3.1 / Reference TAA, Web UI gate active).");
+            log_info("Loaded Majestic Upscaler v2.0.4 by D666 (DLSS / FSR 3.1 / Built-in TAA, Web UI gate active).");
 #endif
             break;
         }

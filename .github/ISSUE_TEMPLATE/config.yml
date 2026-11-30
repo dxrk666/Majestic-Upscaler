@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "Гайд установки на Majestic RP / Installation Guide"
+    url: https://github.com/dxrk666/Majestic-Upscaler/blob/main/docs/INSTALL_MAJESTIC_RU.md
+    about: "Проверьте пошаговую инструкцию и раздел решения проблем перед созданием тикета."
+  - name: "Безопасность и политика античита / Security Policy"
+    url: https://github.com/dxrk666/Majestic-Upscaler/blob/main/SECURITY.md
+    about: "Архитектура безопасности, проверка SHA-256 и официальный канал для security-отчётов."

@@ -75,9 +75,25 @@ const char* active_backend_short(AAMode m, bool is_upscaling, bool ru) {
         case AAMode::Off:  return ru ? "Выкл" : "Off";
         case AAMode::DLSS: return is_upscaling ? "DLSS Up" : "DLAA";
         case AAMode::FSR3: return is_upscaling ? "FSR 3.1" : "FSR AA";
-        case AAMode::TAA:  return "Ref TAA";
+        case AAMode::TAA:  return "TAA";
         default:           return "?";
     }
+}
+
+const char* format_backend_status(const EngineStatus& st, const std::string& raw, bool ru) {
+    if (raw != "Not initialized")
+        return raw.c_str();
+    if (!st.device_ready)
+        return tr(ru, "Ожидание устройства GTA V (DX11)", "Waiting for GTA V D3D11 device");
+    if (st.msaa_detected)
+        return tr(ru, "На паузе — отключите MSAA в настройках GTA V", "Paused — disable MSAA in GTA V settings");
+    if (st.render_w == 0 || st.render_h == 0)
+        return tr(ru, "Ожидание 3D-сцены (проверьте MSAA = Выкл и DX11)", "Waiting for 3D scene (check MSAA Off & DX11)");
+    if (!st.camera_ok)
+        return tr(ru, "Ожидание камеры 3D-сцены (зайдите в игровой мир)", "Waiting for 3D camera (enter game world)");
+    if (st.resolves_total == 0)
+        return tr(ru, "Ожидание кадра пост-обработки", "Waiting for post-FX / composite frame");
+    return raw.c_str();
 }
 
 const char* quality_label(float scale, bool ru) {
@@ -508,9 +524,9 @@ void draw_ui_overlay(reshade::api::effect_runtime* runtime) {
         ImGui::TextColored(kTextPrimary, "UPSCALER");
         ImGui::SameLine(0.0f, 6.0f);
 #ifdef MAJESTIC_DEV_CAPTURE
-        ImGui::TextColored(kAmber, "v2.0.3-dev");
+        ImGui::TextColored(kAmber, "v2.0.4-dev");
 #else
-        ImGui::TextColored(kTextMuted, "v2.0.3");
+        ImGui::TextColored(kTextMuted, "v2.0.4");
 #endif
         ImGui::SameLine(0.0f, 8.0f);
         draw_status_chip(status_txt, status_col);
@@ -635,14 +651,14 @@ void draw_ui_overlay(reshade::api::effect_runtime* runtime) {
     ImGui::Spacing();
 
     // =========================================================================
-    // 3. BACKEND SELECTOR BAR (DLSS | FSR 3.1 | Reference TAA)
+    // 3. BACKEND SELECTOR BAR (DLSS | FSR 3.1 | Built-in TAA)
     // =========================================================================
     {
         constexpr AAMode kModes[3] = { AAMode::DLSS, AAMode::FSR3, AAMode::TAA };
         const char* kLabels[3] = {
             "NVIDIA DLSS",
             "AMD FSR 3.1",
-            tr(ru, "Эталонный TAA", "Reference TAA"),
+            tr(ru, "Встроенный TAA", "Built-in TAA"),
         };
         const float gap = 6.0f;
         const float bw = std::max(90.0f, (ImGui::GetContentRegionAvail().x - gap * 2.0f) / 3.0f);
@@ -673,10 +689,10 @@ void draw_ui_overlay(reshade::api::effect_runtime* runtime) {
             tr(ru, "Макс FPS",  "Max FPS"),
         };
         const char* p_tags[4] = {
-            tr(ru, "эталон",    "reference"),
-            tr(ru, "чёткость",  "crisp"),
-            tr(ru, "дождь",     "anti-ghost"),
-            tr(ru, "быстрый",   "fast"),
+            tr(ru, "макс. кач.", "max quality"),
+            tr(ru, "чёткость",   "crisp"),
+            tr(ru, "дождь",      "anti-ghost"),
+            tr(ru, "быстрый",    "fast"),
         };
         const char* p_tips[4] = {
             tr(ru, "Максимум качества: DLSS Preset K, резкость 0.15, все защиты ВКЛ",
@@ -733,7 +749,7 @@ void draw_ui_overlay(reshade::api::effect_runtime* runtime) {
             if (cfg.mode == AAMode::Off) {
                 ImGui::TextColored(kTextSecondary, "%s",
                     tr(ru, "Апскейлер на паузе. Выберите DLSS, FSR 3.1 или TAA выше (или нажмите F9).",
-                           "Upscaler is paused. Select DLSS, FSR 3.1, or Reference TAA above (or press F9)."));
+                           "Upscaler is paused. Select DLSS, FSR 3.1, or Built-in TAA above (or press F9)."));
             } else if (cfg.mode == AAMode::DLSS) {
                 ImGui::TextColored(kTextSecondary, "%s", tr(ru, "ПРЕСЕТ МОДЕЛИ DLSS", "DLSS RENDER PRESET"));
                 const char* p_names[6] = { "Default", "E (CNN)", "J", "K", "L", "M" };
@@ -783,7 +799,8 @@ void draw_ui_overlay(reshade::api::effect_runtime* runtime) {
                            "Recommended ON (AdaptiveExp).\nUses native GTA V exposure in day/dusk and raises deep-night exposure up to a bounded 16x ceiling — zero 340+ km/h bumper ghosting without AutoExposure LED erasure.\nOff = standard NVIDIA AutoExposure."));
 
                 ImGui::Spacing();
-                ImGui::TextColored(kTextMuted, "%s: %s", tr(ru, "Статус", "Status"), st.dlss_status.c_str());
+                ImGui::TextColored(kTextMuted, "%s: %s", tr(ru, "Статус", "Status"),
+                                   format_backend_status(st, st.dlss_status, ru));
 
             } else if (cfg.mode == AAMode::FSR3) {
                 draw_studio_slider("##sl_fsr_stab",
@@ -805,7 +822,8 @@ void draw_ui_overlay(reshade::api::effect_runtime* runtime) {
                 draw_studio_slider("##sl_fsr_lod", lod_lbl, nullptr,
                     &cfg.fsr_lod_bias, -3.00f, 0.50f, 0.00f, "%+.2f", changed, slider_edited);
 
-                ImGui::TextColored(kTextMuted, "%s: %s", tr(ru, "Статус", "Status"), st.fsr_status.c_str());
+                ImGui::TextColored(kTextMuted, "%s: %s", tr(ru, "Статус", "Status"),
+                                   format_backend_status(st, st.fsr_status, ru));
 
             } else if (cfg.mode == AAMode::TAA) {
                 draw_studio_slider("##sl_taa_str",
@@ -836,11 +854,11 @@ void draw_ui_overlay(reshade::api::effect_runtime* runtime) {
             // --- TAB 1: PROTECTION & QUALITY ---
             draw_switch_row("##sw_hdr_led",
                 tr(ru, "Защита яркости LED / HDR (DLSS)", "HDR LED Brightness Guard (DLSS)"),
-                tr(ru, "1:1 яркость стоячих и крутящихся LED-дисков и фар ночью",
-                       "1:1 static & spinning LED wheel and headlight brightness at night"),
+                tr(ru, "1:1 яркость стоячих и крутящихся LED-дисков ночью (авто-выкл днём)",
+                       "1:1 static & spinning LED wheel brightness at night (auto-off in daylight)"),
                 &cfg.hdr_led_guard, changed,
-                tr(ru, "Восстанавливает локальную HDR-энергию тонких LED-спиц, фар и неона после DLSS.\nТёмные области дороги не трогает — 0% ночных шлейфов и сохранение сглаживания.",
-                       "Restores local HDR energy of thin LED wheel spokes, headlights, and neon after DLSS.\nNever touches dark road pixels — 0% night ghosting with full DLSS anti-aliasing."));
+                tr(ru, "Восстанавливает локальную HDR-энергию тонких LED-спиц и неона ночью после DLSS.\nДнём автоматически отключается по яркости сцены — 0% вибрации текстур и 0% ночных шлейфов.",
+                       "Restores local HDR energy of thin LED wheel spokes and neon at night after DLSS.\nAutomatically turns off in daylight by scene luminance — 0% texture shimmer and 0% night ghosting."));
 
             draw_switch_row("##sw_veh",
                 tr(ru, "3D Motion Vectors (машины и пешеходы)", "Vehicle & Ped 3D Motion Vectors"),
@@ -949,11 +967,11 @@ void draw_ui_overlay(reshade::api::effect_runtime* runtime) {
                 ImGui::TextWrapped("%s", tr(ru,
                     "1. В настройках графики GTA V выключите FXAA, MSAA и TXAA.\n"
                     "2. Frame Scaling 1.000 = нативное сглаживание (DLAA / FSR Native AA / TAA). 0.833 (5/6) или 0.750 (3/4) = апскейл с приростом FPS.\n"
-                    "3. RTX GPU: DLSS Пресет K (чёткость) или Пресет E (выше FPS на ноутбуках). AMD/GTX: FSR 3.1 или встроенный Эталонный TAA.\n"
+                    "3. RTX GPU: DLSS Пресет K (чёткость) или Пресет E (выше FPS на ноутбуках). AMD/GTX: FSR 3.1 или встроенный TAA.\n"
                     "4. Держите включёнными 3D Motion Vectors и Glass Depth для чистой картинки без шлейфов.",
                     "1. Disable in-game FXAA, MSAA, and TXAA in GTA V Graphics settings.\n"
                     "2. Frame Scaling 1.000 = Native AA / DLAA. 0.833 (5/6) or 0.750 (3/4) = Upscaling for higher FPS.\n"
-                    "3. RTX GPUs: DLSS Preset K (clarity) or Preset E (higher laptop FPS). AMD/GTX: FSR 3.1 or built-in Reference TAA.\n"
+                    "3. RTX GPUs: DLSS Preset K (clarity) or Preset E (higher laptop FPS). AMD/GTX: FSR 3.1 or built-in TAA.\n"
                     "4. Keep Vehicle 3D Motion Vectors and Glass Depth enabled for ghost-free driving."));
                 ImGui::PopStyleColor();
             }

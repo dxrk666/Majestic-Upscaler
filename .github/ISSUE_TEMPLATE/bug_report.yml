@@ -1,0 +1,113 @@
+name: "Баг-репорт / Bug Report"
+description: "Сообщить об ошибке, артефактах или проблеме запуска Majestic Upscaler"
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо за репорт! Заполните обязательные поля ниже — это позволит воспроизвести и исправить проблему максимально быстро.
+        **Перед отправкой убедитесь, что в GTA V выключены `MSAA`, `FXAA` и `TXAA`, а игра запущена на `DirectX 11`.**
+
+  - type: input
+    id: gpu
+    attributes:
+      label: "Модель видеокарты (GPU) и версия драйвера"
+      description: "Укажите точную модель GPU (десктоп или ноутбук) и версию драйвера NVIDIA / AMD / Intel."
+      placeholder: "Например: NVIDIA RTX 4050 Laptop (Driver 576.xx) / AMD RX 6700 XT"
+    validations:
+      required: true
+
+  - type: input
+    id: reshade
+    attributes:
+      label: "Версия ReShade и способ установки"
+      description: "Укажите версию ReShade и как он установлен (через Majestic Launcher или вручную с reshade.me)."
+      placeholder: "Например: ReShade 6.7.3+ (установлен через Majestic Launcher)"
+    validations:
+      required: true
+
+  - type: input
+    id: addon_version
+    attributes:
+      label: "Версия Majestic Upscaler"
+      description: "Версия из шапки меню аддона (клавиша Home → вкладка Majestic Upscaler)."
+      placeholder: "Например: v2.0.4"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: graphics_pack
+    attributes:
+      label: "Установленный графический мод / графпак"
+      description: "Выберите графпак, установленный в GTA V / Majestic RP."
+      options:
+        - "Vanilla (стандартная графика без модов)"
+        - "Redux"
+        - "NVE (NaturalVision Evolved)"
+        - "QuantV"
+        - "ENB Series + графпак"
+        - "Другой (укажите в описании)"
+    validations:
+      required: true
+
+  - type: input
+    id: game_settings
+    attributes:
+      label: "Настройки графики GTA V и формат экрана"
+      description: "Укажите разрешение, формат (16:9 / 5:4 / 4:3 / 21:9), Frame Scaling, Спецэффекты (Post FX) и выбранный бэкенд (DLSS / FSR 3.1 / TAA)."
+      placeholder: "Например: 1920x1080 (16:9), Frame Scaling 1.000, Post FX Высоко, MSAA Выкл, DLSS Preset K"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: "Описание проблемы и шаги воспроизведения"
+      description: "Опишите, что именно происходит (статус в меню, шлейфы, мерцание, падение FPS, вылет) и при каких условиях (день/ночь, дождь, высокая скорость)."
+      placeholder: "1. Запускаю Majestic RP...\n2. Открываю Home -> Majestic Upscaler...\n3. Вижу статус..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: reshade_log
+    attributes:
+      label: "Файл ReShade.log (обязательно)"
+      description: "Перетащите файл ReShade.log из папки `%AppData%\\majestic-launcher\\Multiplayer\\mods\\graphics\\` прямо в это поле (или вставьте строки с `Majestic Upscaler`)."
+      placeholder: "Перетащите ReShade.log сюда или вставьте фрагмент лога..."
+    validations:
+      required: true
+
+  - type: dropdown
+    id: debug_view_used
+    attributes:
+      label: "Какой Debug-режим вы прикрепили на скриншоте?"
+      description: "Откройте в меню Majestic Upscaler вкладку «Инструменты» → «Инспектор буферов» и выберите режим, подходящий под проблему (Motion / Disocc / Reactive / History / Jitter)."
+      options:
+        - "Motion (Векторы движения)"
+        - "Disocc (Деокклюзия глубины)"
+        - "Reactive (Реактивная маска)"
+        - "History (История кадров)"
+        - "Jitter (Фаза джиттера)"
+        - "Скриншот вкладки Majestic Upscaler (если аддон не активировался)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: debug_screenshot
+    attributes:
+      label: "Скриншот Debug-режима / меню аддона (обязательно)"
+      description: "Перетащите сюда скриншот выбранного выше Debug-режима (или скриншот окна Majestic Upscaler, если апскейлер не инициализировался)."
+      placeholder: "Перетащите PNG/JPG скриншот сюда..."
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "Чек-лист перед отправкой"
+      options:
+        - label: "В настройках GTA V отключены MSAA, FXAA и TXAA, а рендер стоит на DirectX 11"
+          required: true
+        - label: "Другие временные апскейлеры / конфликтующие .addon64 отключены"
+          required: true

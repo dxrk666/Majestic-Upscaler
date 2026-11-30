@@ -20,21 +20,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-================================================================================
-Third-Party Notices
-================================================================================
+---
 
-1. ReShade API Headers (external/reshade/include/)
-   Copyright (C) 2014 Patrick Mours
-   Licensed under the BSD 3-Clause License (see external/reshade/LICENSE.md).
-
-2. Dear ImGui Headers (external/imgui/)
-   Copyright (c) 2014-2025 Omar Cornut
-   Licensed under the MIT License (see external/imgui/LICENSE.txt).
-
-3. Optional Runtime Upscaler Libraries (not part of the source tree):
-   - NVIDIA DLSS (nvngx_dlss.dll) is proprietary software of NVIDIA Corporation.
-   - AMD FidelityFX Super Resolution 3.1 (amd_fidelityfx_dx12.dll) is software
-     of Advanced Micro Devices, Inc. (MIT License).
-   - DirectX 12 Agility SDK (D3D12Core.dll) is redistributable software of
-     Microsoft Corporation.
+Note: This MIT License applies solely to the original source code of Majestic
+Upscaler. Third-party SDK headers bundled in `external/` and optional
+proprietary/redistributable runtime libraries (`nvngx_dlss.dll`,
+`amd_fidelityfx_dx12.dll`, `D3D12Core.dll`) are governed by their own separate
+licenses as documented in `THIRD_PARTY_NOTICES.md`.

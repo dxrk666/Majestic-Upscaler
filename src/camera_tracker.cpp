@@ -1304,10 +1304,12 @@ CameraTracker::ExtractStatus CameraTracker::extract_camera_once(const float* dat
     if (!(det >= 0.5))
         return ExtractStatus::Rejected;
 
-    // Reject square rain-collision / cubemap / shadow passes (whose P11/P00 is ~1.0)
+    // Reject square rain-collision / cubemap / shadow passes (whose P11/P00 is ~1.0).
+    // Accept stretched GTA V aspect overrides (e.g. 5:4 = 1.25 or 4:3 = 1.333 on a 16:9 display,
+    // as well as 16:10, 16:9, 21:9, 32:9) while still rejecting square auxiliary cameras.
     if (expected_aspect > 1.15f) {
         double cam_aspect = p11 / p00;
-        if (!(std::fabs(cam_aspect - static_cast<double>(expected_aspect)) <= 0.30))
+        if (!(cam_aspect >= 1.12 && cam_aspect <= 4.50))
             return ExtractStatus::Rejected;
     }
 

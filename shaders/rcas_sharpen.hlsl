@@ -1,9 +1,9 @@
-// rcas_sharpen.hlsl - HDR-Aware Robust Contrast Adaptive Sharpening + Fused Exposure-Normalized HDR LED Guard (SM 5.0)
-// Applied as the final post-upscaler pass for Reference TAA, DLSS, and FSR 3.1.
-// When g_HdrRestore > 0 (DLSS AutoExposure with HDR LED Guard enabled), restores linear HDR energy
-// lost on thin 1-2px high-contrast emissives (LED wheel spokes, thin neon, tiny streetlights) and
-// gently preserves night headlight-lit highlights across all lighting levels (22:19 deep night -> 12:00 noon)
-// while leaving dark road/car/bumper pixels 100% untouched (zero night ghosting, zero halos, zero firefly shimmer).
+// rcas_sharpen.hlsl - HDR-Aware Robust Contrast Adaptive Sharpening + Fused Night-Only HDR LED Guard (SM 5.0)
+// Applied as the final post-upscaler pass for Built-in TAA, DLSS, and FSR 3.1.
+// When g_HdrRestore > 0 (DLSS with HDR LED Guard enabled), restores linear HDR energy
+// lost on thin 1-2px high-contrast night emissives (LED wheel spokes, thin neon, tiny streetlights)
+// while auto-disabling in daylight (via g_GameExposure.a) and leaving ordinary textures 100% untouched
+// (zero daytime texture vibration, zero night ghosting, zero halos, zero firefly shimmer).
 
 cbuffer SharpenParams : register(b0)
 {
@@ -51,14 +51,30 @@ float Luma(float3 c)
 
 float3 RestoreThinHdrEmissive(int2 px, float3 colOut)
 {
-    float expScale = 2.5f;
-    if (g_HasExposure != 0u)
+    if (g_HasExposure == 0u)
+        return colOut;
+
+    float expScale    = 2.5f;
+    float nightWeight = 0.0f;
     {
-        float e = g_GameExposure.Load(int3(0, 0, 0)).r;
-        uint bits = asuint(e);
-        if (((bits & 0x7F800000u) != 0x7F800000u) && e >= 0.05f)
-            expScale = clamp(e, 0.25f, 16.0f);
+        float4 g = g_GameExposure.Load(int3(0, 0, 0));
+        uint rBits = asuint(g.r);
+        if (((rBits & 0x7F800000u) != 0x7F800000u) && g.r >= 0.05f)
+            expScale = clamp(g.r, 0.25f, 16.0f);
+
+        uint aBits = asuint(g.a);
+        if (((aBits & 0x7F800000u) != 0x7F800000u) && g.a >= 1e-5f && g.a < 100.0f)
+        {
+            // Auto-disable in daylight, overcast, shade, and bright sunset (scene luma >= 0.035):
+            // AdaptiveExp stays near native GTA V exposure so DLSS preserves LEDs natively and
+            // all textures stay bit-exact (0.000% modification, zero vibration).
+            // Smoothly ramps in across late dusk (0.035 -> 0.012) and runs at 1.0 in deep night.
+            nightWeight = 1.0f - smoothstep(0.012f, 0.035f, g.a);
+        }
     }
+
+    if (nightWeight <= 0.001f)
+        return colOut;
 
     float curL = Luma(colOut);
     // Fast exposure-normalized early-out: pitch-black night road/shadows are NEVER touched,
@@ -73,7 +89,8 @@ float3 RestoreThinHdrEmissive(int2 px, float3 colOut)
     float2 outPerIn  = fOutSize / fInSize;
     float2 invOutSz  = 1.0f / fOutSize;
 
-    int2   inC       = clamp(int2(floor((float2(px) + 0.5f) * scaleToIn + g_JitterPx)), int2(0, 0), maxInP);
+    // Anchor 3x3 input window without jitter-offset hopping so neighborhood bounds stay frame-stable
+    int2   inC       = clamp(int2(floor((float2(px) + 0.5f) * scaleToIn)), int2(0, 0), maxInP);
     float2 outCenter = float2(px) + 0.5f;
 
     float sumIn = 0.0f, maxIn = 0.0f, secMaxIn = 0.0f, minIn = 1e9f;
@@ -114,8 +131,8 @@ float3 RestoreThinHdrEmissive(int2 px, float3 colOut)
     float exSumIn  = max(sumIn  - 9.0f * minIn,  0.0f);
     float exSumOut = max(sumOut - 9.0f * minOut, 0.0f);
 
-    // Exposed luminance gate: skips dark night car body/bumper/road 100%, acts only on visible bright features
-    if (maxIn * expScale < 0.28f || exSumIn <= exSumOut * 1.06f)
+    // Only intervene on bright high-contrast emissives genuinely suppressed by >35%
+    if (maxIn * expScale < 0.40f || exSumIn <= exSumOut * 1.35f)
         return colOut;
 
     // Anti-firefly continuity guard: continuous 1px LED spokes have >=2 bright pixels in 3x3 (cont ~ 1.0),
@@ -123,38 +140,37 @@ float3 RestoreThinHdrEmissive(int2 px, float3 colOut)
     float cont       = saturate((secMaxIn - minIn) / max(exMaxIn * 0.25f, 1e-5f));
     float effMaxIn   = minIn + exMaxIn * (0.20f + 0.80f * cont);
     float effExSumIn = max(exSumIn - (maxIn - effMaxIn), 0.0f);
-    if (effExSumIn <= exSumOut * 1.06f)
+    if (effExSumIn <= exSumOut * 1.35f)
         return colOut;
 
-    float visGate       = smoothstep(0.25f, 0.65f, exMaxIn * expScale);
+    float visGate       = smoothstep(0.35f, 0.80f, exMaxIn * expScale);
     float contrastRatio = maxIn / max(minIn, 0.002f / expScale);
-    float emissiveGate  = smoothstep(6.0f, 16.0f, contrastRatio);
-    float highlightGate = smoothstep(2.2f,  5.0f, contrastRatio);
-    if (visGate <= 0.001f || highlightGate <= 0.001f)
+    float emissiveGate  = smoothstep(10.0f, 24.0f, contrastRatio);
+    if (visGate <= 0.001f || emissiveGate <= 0.001f)
         return colOut;
 
     // Scale-invariant relative prominence on DLSS anti-aliased shape (zero hardcoded linear offsets, zero halos)
     float relPos   = (curL - minOut) / max(exMaxOut, 1e-5f);
-    float featureW = smoothstep(0.04f, 0.22f, relPos);
+    float featureW = smoothstep(0.06f, 0.26f, relPos);
     if (featureW <= 0.001f)
         return colOut;
 
-    float energyGain = effExSumIn / max(exSumOut, 1e-5f);
-    float peakGain   = max(effMaxIn - minIn, 0.0f) / max(exMaxOut, 1e-5f);
+    float energyGain   = effExSumIn / max(exSumOut, 1e-5f);
+    float suppressGate = smoothstep(1.35f, 1.85f, energyGain);
+    if (suppressGate <= 0.001f)
+        return colOut;
 
-    // Regime 1 (high-contrast thin emissives: LED wheel spokes, neon, streetlights):
-    // full excess-energy + core-peak restore (up to 25x) to undo deep-night AutoExposure suppression.
-    float coreBlend     = 0.55f * smoothstep(0.35f, 0.85f, relPos);
-    float emissiveWant  = lerp(energyGain, peakGain, coreBlend);
-    float maxCap        = 2.5f + 22.5f * cont;
-    float emissiveGain  = clamp(min(emissiveWant, peakGain * 1.05f), 1.0f, maxCap);
+    float peakGain     = max(effMaxIn - minIn, 0.0f) / max(exMaxOut, 1e-5f);
 
-    // Regime 2 (medium-contrast bright highlights: headlight-lit road gravel/asphalt):
-    // gentle energy-only recovery capped at 1.35x (restores night headlight punch with zero seam dots).
-    float highlightGain = clamp(energyGain, 1.0f, 1.35f);
+    // High-contrast thin emissives only (LED wheel spokes, neon, streetlights):
+    // C1-smooth excess-energy + core-peak restore (up to 25x) to undo deep-night suppression
+    // without touching ordinary sunlit, headlight-lit, or streetlamp-lit textures (zero jitter/vibration).
+    float coreBlend    = 0.55f * smoothstep(0.35f, 0.85f, relPos);
+    float emissiveWant = lerp(energyGain, peakGain, coreBlend);
+    float maxCap       = 2.5f + 22.5f * cont;
+    float emissiveGain = clamp(min(emissiveWant, peakGain * 1.05f), 1.0f, maxCap);
 
-    float targetGain = lerp(1.0f + (highlightGain - 1.0f) * highlightGate, emissiveGain, emissiveGate);
-    float gain       = 1.0f + (targetGain - 1.0f) * visGate * featureW * saturate(g_HdrRestore);
+    float gain = 1.0f + (emissiveGain - 1.0f) * visGate * emissiveGate * suppressGate * featureW * nightWeight * saturate(g_HdrRestore);
 
     float newL = minOut + (curL - minOut) * gain;
     float mult = newL / max(curL, 1e-5f);
