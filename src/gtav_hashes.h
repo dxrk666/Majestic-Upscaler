@@ -5,12 +5,13 @@
 namespace gtav_up {
 
 // GTA V Legacy (D3D11) Post-FX downsample trigger pixel shader CRC32 hashes
-inline constexpr std::array<uint32_t, 5> kPostFxTriggerPsHashes = {
-    0x891AF9B7u, 0xC26D245Eu, 0xE1DFCCF9u, 0x1DE4C615u, 0x1EF8582Du
+// Includes PostFX=High+ (5 hashes) and PostFX=Normal / ShaderQuality=Normal (0x847418F4)
+inline constexpr std::array<uint32_t, 6> kPostFxTriggerPsHashes = {
+    0x891AF9B7u, 0xC26D245Eu, 0xE1DFCCF9u, 0x1DE4C615u, 0x1EF8582Du, 0x847418F4u
 };
 
-// GTA V Legacy (D3D11) Composite / Tonemap pixel shader CRC32 hashes (150 permutations)
-inline constexpr std::array<uint32_t, 150> kCompositePsHashes = {
+// GTA V Legacy (D3D11) Composite / Tonemap pixel shader CRC32 hashes (152 permutations)
+inline constexpr std::array<uint32_t, 152> kCompositePsHashes = {
     0xC416D91Du, 0x5C6136A2u, 0xAA1997DFu, 0x8AF4CA51u, 0x44A2CAE9u, 0x9F9F3FEBu,
     0x60C8FA27u, 0xA815DC87u, 0x6536649Au, 0x2C02DDC2u, 0xC22E2562u, 0x342E46CEu,
     0x847FCC5Fu, 0xD80127FFu, 0xBD9AD01Cu, 0x9E1DBEBDu, 0xE08CD59Du, 0x1EDE6A10u,
@@ -35,7 +36,8 @@ inline constexpr std::array<uint32_t, 150> kCompositePsHashes = {
     0x35851201u, 0xDE6D9202u, 0xA7B63E5Du, 0x623B5550u, 0x2391B1BDu, 0xFEBF3013u,
     0x8EB947EFu, 0xC9573A7Cu, 0xEF14B607u, 0x8DEEBB05u, 0xCB3A2D0Bu, 0x9D85DDB0u,
     0xD194B361u, 0x4D8E10ACu, 0x833F7FD6u, 0x48D986DFu, 0xE0D4283Bu, 0xC2C54EEEu,
-    0x9391C95Cu, 0x88321667u, 0x74642009u, 0x8FDC6FC7u, 0xAEFB93B3u, 0xD26A7086u
+    0x9391C95Cu, 0x88321667u, 0x74642009u, 0x8FDC6FC7u, 0xAEFB93B3u, 0xD26A7086u,
+    0xFE590FEFu, 0x4F571028u
 };
 
 inline bool is_postfx_trigger_shader(uint32_t crc32) {

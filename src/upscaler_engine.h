@@ -118,6 +118,7 @@ private:
     };
 
     void handle_postfx_trigger(ID3D11DeviceContext* ctx);
+    void probe_candidate_postfx_draw(ID3D11DeviceContext* ctx);
     void resolve_scene_color(ID3D11DeviceContext* ctx,
                              ID3D11Texture2D* scene_tex,
                              ID3D11ShaderResourceView* t5_srv,
@@ -183,8 +184,39 @@ private:
     };
     void rebuild_fast_pipe_table_locked();
 
-    std::unordered_map<uint64_t, PipelineInfo> pipelines_;
-    std::array<FastPipeSlot, kPipeTableSize>   pipe_tables_[2]{};
+    struct UnknownPsInfo {
+        uint32_t hash      = 0;
+        uint32_t code_size = 0;
+    };
+    struct CandidatePsLog {
+        uint64_t handle        = 0;
+        uint32_t hash          = 0;
+        uint32_t rtv_w         = 0;
+        uint32_t rtv_h         = 0;
+        uint32_t code_size     = 0;
+        uint32_t in_fmt        = 0;
+        uint32_t out_fmt       = 0;
+        uint8_t  srv_slot      = 5;
+        bool     is_half_res   = false;
+        bool     is_hdr_to_ldr = false;
+        bool     is_known_trig = false;
+        bool     is_known_comp = false;
+        bool     has_vs_t1     = false;
+    };
+    static constexpr size_t   kMaxUnknownPsTrack   = 4096;
+    static constexpr size_t   kMaxCandidatePsLog   = 5;
+    static constexpr uint32_t kMaxAutoLearnedPipes = 16;
+
+    std::unordered_map<uint64_t, PipelineInfo>     pipelines_;
+    std::unordered_map<uint64_t, UnknownPsInfo>    unknown_ps_hashes_;
+    std::array<CandidatePsLog, kMaxCandidatePsLog> candidate_ps_{};
+    uint32_t candidate_ps_count_   = 0;
+    uint8_t  composite_scene_slot_ = 5;
+    uint32_t auto_learned_count_   = 0;
+    bool     auto_learned_postfx_  = false;
+    uint32_t auto_reprobe_miss_    = 0;
+    uint64_t last_present_cam_cap_ = 0;
+    std::array<FastPipeSlot, kPipeTableSize>    pipe_tables_[2]{};
     uint64_t cur_ps_handle_       = 0;
     bool     cur_ps_is_trigger_   = false;
     bool     cur_ps_is_composite_ = false;
@@ -193,7 +225,8 @@ private:
     void update_draw_hook_mask() noexcept {
         const uint8_t m = (cur_ps_is_trigger_ ? 1u : 0u) |
                           (cur_ps_is_composite_ ? 2u : 0u) |
-                          (upscale_redirect_active_ ? 4u : 0u);
+                          (upscale_redirect_active_ ? 4u : 0u) |
+                          (probe_candidate_shaders_.load(std::memory_order_relaxed) ? 8u : 0u);
         if (draw_hook_mask_.load(std::memory_order_relaxed) != m) {
             draw_hook_mask_.store(m, std::memory_order_relaxed);
         }
@@ -241,7 +274,10 @@ private:
     std::atomic<uint32_t>             active_sampler_table_{0};
     std::atomic<bool>                 live_bias_active_{false};
     std::atomic<bool>                 msaa_detected_{false};
-    std::atomic<uint8_t>              draw_hook_mask_{0}; // bit 0 = trigger, bit 1 = composite, bit 2 = upscale redirect
+    std::atomic<uint8_t>              draw_hook_mask_{0}; // bit 0 = trigger, bit 1 = composite, bit 2 = upscale redirect, bit 3 = candidate PS probe
+    std::atomic<bool>                 first_resolve_done_{false};
+    std::atomic<bool>                 probe_candidate_shaders_{false};
+    std::atomic<bool>                 logged_missing_shaders_{false};
     std::atomic<uint64_t>             confirmed_scene_depth_{0};
     std::atomic<uint64_t>             imm_cmd_native_{0};
     std::atomic<DWORD>                main_render_tid_{0};
@@ -274,7 +310,6 @@ private:
     bool                              first_resolve_logged_        = false;
     bool                              attempted_resolve_this_frame_= false;
     bool                              last_upscaling_active_       = false;
-    bool                              logged_missing_shaders_      = false;
 
     bool is_reflection_dsv(uint64_t h) const noexcept {
         for (uint32_t i = 0; i < reflection_dsv_count_; ++i) {

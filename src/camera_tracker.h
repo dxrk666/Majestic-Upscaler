@@ -35,7 +35,7 @@ enum class UnmapResult : uint8_t {
 
 class CameraTracker {
 public:
-    static constexpr uint32_t kMaxMovingObjectsGPU = 16;
+    static constexpr uint32_t kMaxMovingObjectsGPU = 32;
     static constexpr uint32_t kInFlightStripes     = 16;
 
     // Constant buffer classification kinds stored in FastCbSlot::meta [0..2]
@@ -91,13 +91,8 @@ public:
     void record_rejected_cb(uint64_t buffer_handle, uint64_t size_bytes, bool only_not_b1);
     void on_destroy_buffer(uint64_t buffer_handle) noexcept;
 
-#ifdef MAJESTIC_L1_SHADOW
-    void on_map_buffer_if_tracked(uint64_t buffer_handle, uint64_t offset, uint64_t size,
-                                  bool is_write_discard, void** data_inout, bool allow_shadow);
-#else
     void on_map_buffer_if_tracked(uint64_t buffer_handle, uint64_t offset, uint64_t size,
                                   void* mapped_ptr);
-#endif
     UnmapResult on_unmap_buffer(uint64_t buffer_handle, bool in_scene_window, bool jitter_enabled,
                                 bool track_objects, float expected_aspect);
 
@@ -159,21 +154,13 @@ private:
 
     __declspec(noinline) int32_t probe_secondary_cb(
         uint64_t buffer_handle, uint32_t sec_idx, uint32_t slot_size_bytes,
-        const float* data, bool is_cached);
+        const float* data);
 
-#ifdef MAJESTIC_L1_SHADOW
-    ExtractStatus extract_camera_once(const float* data, float expected_aspect, bool is_cached);
-    void apply_jitter_inplace(float* data, float jx, float jy, bool is_cached);
-    void handle_secondary_unmap(uint64_t buffer_handle, uint32_t sec_idx, uint32_t slot_size_bytes,
-                                float* data, bool jitter_enabled, bool track_objects, bool is_cached);
-    void record_object_if_dynamic(const float* data, bool is_cached);
-#else
     ExtractStatus extract_camera_once(const float* data, float expected_aspect);
     void apply_jitter_inplace(float* data, float jx, float jy);
     void handle_secondary_unmap(uint64_t buffer_handle, uint32_t sec_idx, uint32_t slot_size_bytes,
                                 float* data, bool jitter_enabled, bool track_objects);
     void record_object_if_dynamic(const float* data);
-#endif
 
     static constexpr uint32_t kMaxKnownB1        = 32;
     static constexpr uint32_t kMaxSecondaryCB    = 128;

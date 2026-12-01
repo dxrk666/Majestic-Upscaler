@@ -92,9 +92,13 @@ const char* format_backend_status(const EngineStatus& st, const std::string& raw
     if (!st.camera_ok)
         return tr(ru, "Ожидание камеры 3D-сцены (зайдите в игровой мир)", "Waiting for 3D camera (enter game world)");
     if (st.resolves_total == 0) {
-        if (st.camera_captures > 120 && st.known_pipelines == 0)
-            return tr(ru, "Шейдеры Post-FX не найдены (конфликт postfx.fxc / ENB)",
-                          "Post-FX shaders not matched (incompatible postfx.fxc / ENB)");
+        if (st.camera_captures > 65) {
+            if (st.known_pipelines == 0)
+                return tr(ru, "Шейдеры Post-FX не найдены (см. ReShade.log)",
+                              "Post-FX shaders not matched (check ReShade.log)");
+            return tr(ru, "Нет Post-FX: поставьте Спецэффекты/Шейдеры = Высоко+ (см. ReShade.log)",
+                          "No Post-FX trigger: set GTA V Post FX & Shader Quality = High+ (see ReShade.log)");
+        }
         return tr(ru, "Ожидание кадра пост-обработки", "Waiting for post-FX / composite frame");
     }
     return raw.c_str();
@@ -514,6 +518,14 @@ void draw_ui_overlay(reshade::api::effect_runtime* runtime) {
         } else if (!st.camera_ok) {
             status_txt = tr(ru, "ГОТОВ", "STANDBY");
             status_col = kAmber;
+        } else if (st.resolves_total == 0) {
+            if (st.camera_captures > 65) {
+                status_txt = tr(ru, "НЕТ POST-FX", "NO POST-FX");
+                status_col = kCoral;
+            } else {
+                status_txt = tr(ru, "ГОТОВ", "STANDBY");
+                status_col = kAmber;
+            }
         } else if (st.fallback_to_taa) {
             status_txt = "FALLBACK";
             status_col = kAmber;
@@ -528,9 +540,9 @@ void draw_ui_overlay(reshade::api::effect_runtime* runtime) {
         ImGui::TextColored(kTextPrimary, "UPSCALER");
         ImGui::SameLine(0.0f, 6.0f);
 #ifdef MAJESTIC_DEV_CAPTURE
-        ImGui::TextColored(kAmber, "v2.0.5-dev");
+        ImGui::TextColored(kAmber, "v2.1.0-dev");
 #else
-        ImGui::TextColored(kTextMuted, "v2.0.5");
+        ImGui::TextColored(kTextMuted, "v2.1.0");
 #endif
         ImGui::SameLine(0.0f, 8.0f);
         draw_status_chip(status_txt, status_col);

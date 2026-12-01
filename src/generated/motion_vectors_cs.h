@@ -39,7 +39,7 @@
 //       float4 axisZ_extZ;             // Offset:  112
 //       float4 screenUvBounds;         // Offset:  128
 //
-//   } g_Objects[16];                   // Offset:    0 Size:  2304
+//   } g_Objects[32];                   // Offset:    0 Size:  4608
 //
 // }
 //
@@ -76,7 +76,7 @@
 cs_5_0
 dcl_globalFlags refactoringAllowed
 dcl_constantbuffer CB0[13], immediateIndexed
-dcl_constantbuffer CB1[144], dynamicIndexed
+dcl_constantbuffer CB1[288], dynamicIndexed
 dcl_resource_texture2d (float,float,float,float) t0
 dcl_resource_texture2d (float,float,float,float) t1
 dcl_resource_texture2d (float,float,float,float) t2
@@ -223,7 +223,7 @@ and r4.x, r4.y, r4.x
 and r4.x, r4.z, r4.x
 and r4.x, r4.w, r4.x
 if_nz r4.x
-  umin r4.x, cb0[11].y, l(16)
+  umin r4.x, cb0[11].y, l(32)
   mul r5.xyzw, r2.zzzz, cb0[5].xyzw
   mad r5.xyzw, r0.wwww, cb0[4].xyzw, r5.xyzw
   mad r5.xyzw, r2.wwww, cb0[6].xyzw, r5.xyzw
@@ -391,10 +391,10 @@ ret
 
 const BYTE g_MotionVectorsCS[] =
 {
-     68,  88,  66,  67,  80, 243, 
-     72,  37,  70,  22, 164,  24, 
-    243,  71, 150, 242,  32, 242, 
-    179, 249,   1,   0,   0,   0, 
+     68,  88,  66,  67,  22, 176, 
+     46, 170, 137, 161, 228, 217, 
+     37, 167, 125,  38, 247, 215, 
+     14, 192,   1,   0,   0,   0, 
     220,  40,   0,   0,   5,   0, 
       0,   0,  52,   0,   0,   0, 
      44,   8,   0,   0,  60,   8, 
@@ -499,7 +499,7 @@ const BYTE g_MotionVectorsCS[] =
       0,   0,   0,   0,   0,   0, 
       0,   0,   0,   0,  27,   2, 
       0,   0,   1,   0,   0,   0, 
-    128,   6,   0,   0,   0,   9, 
+    128,   6,   0,   0,   0,  18, 
       0,   0,   0,   0,   0,   0, 
       0,   0,   0,   0, 180,   4, 
       0,   0,   0,   0,   0,   0, 
@@ -679,7 +679,7 @@ const BYTE g_MotionVectorsCS[] =
       0,   0,   0,   0,   0,   0, 
       0,   0,   0,   0,  86,   6, 
       0,   0, 168,   6,   0,   0, 
-      0,   0,   0,   0,   0,   9, 
+      0,   0,   0,   0,   0,  18, 
       0,   0,   2,   0,   0,   0, 
     164,   7,   0,   0,   0,   0, 
       0,   0, 255, 255, 255, 255, 
@@ -728,7 +728,7 @@ const BYTE g_MotionVectorsCS[] =
      77,   7,   0,   0,   8,   7, 
       0,   0, 128,   0,   0,   0, 
       5,   0,   0,   0,   1,   0, 
-     36,   0,  16,   0,   6,   0, 
+     36,   0,  32,   0,   6,   0, 
      92,   7,   0,   0,   0,   0, 
       0,   0,   0,   0,   0,   0, 
       0,   0,   0,   0,   0,   0, 
@@ -753,7 +753,7 @@ const BYTE g_MotionVectorsCS[] =
       0,   0,  13,   0,   0,   0, 
      89,   8,   0,   4,  70, 142, 
      32,   0,   1,   0,   0,   0, 
-    144,   0,   0,   0,  88,  24, 
+     32,   1,   0,   0,  88,  24, 
       0,   4,   0, 112,  16,   0, 
       0,   0,   0,   0,  85,  85, 
       0,   0,  88,  24,   0,   4, 
@@ -1442,7 +1442,7 @@ const BYTE g_MotionVectorsCS[] =
       4,   0,   0,   0,  26, 128, 
      32,   0,   0,   0,   0,   0, 
      11,   0,   0,   0,   1,  64, 
-      0,   0,  16,   0,   0,   0, 
+      0,   0,  32,   0,   0,   0, 
      56,   0,   0,   8, 242,   0, 
      16,   0,   5,   0,   0,   0, 
     166,  10,  16,   0,   2,   0, 

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iomanip>
 #include <sstream>
 
 namespace gtav_up {
@@ -24,6 +25,33 @@ static inline uint32_t hash_ptr64(uint64_t x) noexcept {
     x *= 0xff51afd7ed558ccdULL;
     x ^= x >> 33;
     return static_cast<uint32_t>(x);
+}
+
+static inline bool is_hdr_float_format(DXGI_FORMAT fmt) noexcept {
+    switch (fmt) {
+        case DXGI_FORMAT_R16G16B16A16_FLOAT:
+        case DXGI_FORMAT_R16G16B16A16_TYPELESS:
+        case DXGI_FORMAT_R11G11B10_FLOAT:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static inline bool is_ldr_unorm_format(DXGI_FORMAT fmt) noexcept {
+    switch (fmt) {
+        case DXGI_FORMAT_R8G8B8A8_UNORM:
+        case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+        case DXGI_FORMAT_R8G8B8A8_TYPELESS:
+        case DXGI_FORMAT_B8G8R8A8_UNORM:
+        case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+        case DXGI_FORMAT_B8G8R8A8_TYPELESS:
+        case DXGI_FORMAT_R10G10B10A2_UNORM:
+        case DXGI_FORMAT_R10G10B10A2_TYPELESS:
+            return true;
+        default:
+            return false;
+    }
 }
 
 UpscalerEngine& UpscalerEngine::instance() {
@@ -209,6 +237,7 @@ void UpscalerEngine::on_destroy_device(reshade::api::device* dev) {
         applied_lod_bias_.store(0.0f, std::memory_order_relaxed);
 
         pipelines_.clear();
+        unknown_ps_hashes_.clear();
         for (auto& tbl : pipe_tables_) {
             for (auto& s : tbl) {
                 s.handle.store(0, std::memory_order_relaxed);
@@ -272,6 +301,14 @@ void UpscalerEngine::on_destroy_device(reshade::api::device* dev) {
     cur_ps_is_trigger_ = false;
     cur_ps_is_composite_ = false;
     cur_ps_hash_ = 0;
+    candidate_ps_count_ = 0;
+    composite_scene_slot_ = 5;
+    auto_learned_count_ = 0;
+    auto_learned_postfx_ = false;
+    auto_reprobe_miss_ = 0;
+    last_present_cam_cap_ = 0;
+    first_resolve_done_.store(false, std::memory_order_release);
+    probe_candidate_shaders_.store(false, std::memory_order_release);
     update_draw_hook_mask();
     scene_dsv_handle_ = 0;
     scene_depth_handle_ = 0;
@@ -308,7 +345,7 @@ void UpscalerEngine::on_destroy_device(reshade::api::device* dev) {
     first_resolve_logged_ = false;
     attempted_resolve_this_frame_ = false;
     last_upscaling_active_ = false;
-    logged_missing_shaders_ = false;
+    logged_missing_shaders_.store(false, std::memory_order_relaxed);
     consecutive_failures_.store(0, std::memory_order_relaxed);
     active_backend_ = AAMode::Off;
     last_mode_ = AAMode::Off;
@@ -866,6 +903,11 @@ void UpscalerEngine::on_init_pipeline(
                     std::lock_guard<std::mutex> lock(mutex_);
                     pipelines_[pipeline.handle] = PipelineInfo{ h, trig, comp };
                     rebuild_fast_pipe_table_locked();
+                    if (!first_resolve_done_.load(std::memory_order_relaxed) &&
+                        !logged_missing_shaders_.load(std::memory_order_relaxed) &&
+                        unknown_ps_hashes_.size() < kMaxUnknownPsTrack) {
+                        unknown_ps_hashes_[pipeline.handle] = UnknownPsInfo{ h, static_cast<uint32_t>(sh->code_size) };
+                    }
                     static bool logged_trig_init = false;
                     static bool logged_comp_init = false;
                     if (trig && !logged_trig_init) {
@@ -880,6 +922,16 @@ void UpscalerEngine::on_init_pipeline(
                         oss << "registered composite PS 0x" << std::hex << h;
                         log_info(oss.str());
                     }
+                } else if (!first_resolve_done_.load(std::memory_order_relaxed) &&
+                           !logged_missing_shaders_.load(std::memory_order_relaxed) &&
+                           sh->code_size >= 128 && sh->code_size <= 262144) {
+                    // Record PS hashes until the first successful resolve (freed immediately on frame 1 on normal installs)
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    if (!first_resolve_done_.load(std::memory_order_relaxed) &&
+                        !logged_missing_shaders_.load(std::memory_order_relaxed) &&
+                        unknown_ps_hashes_.size() < kMaxUnknownPsTrack) {
+                        unknown_ps_hashes_[pipeline.handle] = UnknownPsInfo{ h, static_cast<uint32_t>(sh->code_size) };
+                    }
                 }
             }
         }
@@ -893,6 +945,9 @@ void UpscalerEngine::on_destroy_pipeline(reshade::api::device* dev, reshade::api
     if (pipelines_.erase(pipeline.handle) > 0) {
         rebuild_fast_pipe_table_locked();
     }
+    if (!unknown_ps_hashes_.empty()) {
+        unknown_ps_hashes_.erase(pipeline.handle);
+    }
 }
 
 void UpscalerEngine::on_bind_pipeline(
@@ -902,7 +957,9 @@ void UpscalerEngine::on_bind_pipeline(
 
     if ((stages & reshade::api::pipeline_stage::pixel_shader) == static_cast<reshade::api::pipeline_stage>(0))
         return;
-    if (known_pipe_count_.load(std::memory_order_relaxed) == 0)
+    const uint32_t known_cnt = known_pipe_count_.load(std::memory_order_relaxed);
+    const bool probing = probe_candidate_shaders_.load(std::memory_order_relaxed);
+    if (known_cnt == 0 && !probing)
         return;
     // Post-FX trigger and composite tonemap only run on the immediate context; filtering out
     // deferred worker contexts prevents data races on cur_ps_* and cuts ~75% of calls.
@@ -914,7 +971,7 @@ void UpscalerEngine::on_bind_pipeline(
         return;
     cur_ps_handle_ = ph;
 
-    if (ph == 0) {
+    if (known_cnt == 0 || ph == 0) {
         cur_ps_is_trigger_   = false;
         cur_ps_is_composite_ = false;
         cur_ps_hash_         = 0;
@@ -1195,23 +1252,7 @@ void UpscalerEngine::on_map_buffer_region(
         return;
     if (!device_gate::is_game_device(dev))
         return;
-#ifdef MAJESTIC_L1_SHADOW
-    const bool is_discard = (access == reshade::api::map_access::write_discard);
-    bool allow_shadow = false;
-    if (is_discard) {
-        // Keep L1 shadow always enabled on deferred worker threads (which record G-buffer draws in parallel),
-        // while skipping offscreen shadow-map/reflection passes on the main render thread once confirmed.
-        const DWORD mtid = main_render_tid_.load(std::memory_order_acquire);
-        const bool on_main_tid = (mtid != 0 && GetCurrentThreadId() == mtid);
-        const uint64_t confirmed_depth = confirmed_scene_depth_.load(std::memory_order_relaxed);
-        allow_shadow = (confirmed_depth != 0 && on_main_tid)
-            ? (on_scene_depth_.load(std::memory_order_relaxed) || on_scene_color_.load(std::memory_order_relaxed))
-            : true;
-    }
-    camera_.on_map_buffer_if_tracked(resource.handle, offset, size, is_discard, data, allow_shadow);
-#else
     camera_.on_map_buffer_if_tracked(resource.handle, offset, size, *data);
-#endif
 }
 
 void UpscalerEngine::on_unmap_buffer_region(
@@ -1222,7 +1263,7 @@ void UpscalerEngine::on_unmap_buffer_region(
     if (!CameraTracker::has_tls_mapped())
         return;
     if (!device_gate::is_game_device(dev)) {
-        // Still drain/flush any live L1 shadow slot if device_gate was cleared while a Map() was in flight
+        // Still clear any active TLS mapped-buffer entry if device_gate was cleared while a Map() was in flight
         camera_.on_unmap_buffer(resource.handle, false, false, false, 0.0f);
         return;
     }
@@ -1239,7 +1280,9 @@ void UpscalerEngine::on_unmap_buffer_region(
         : in_scene_window_.load(std::memory_order_relaxed);
     const bool msaa = msaa_detected_.load(std::memory_order_relaxed);
     bool window_open = mode_on && active_target && !resolved_this_frame_.load(std::memory_order_relaxed);
-    bool jitter_on   = window_open && !msaa && (consecutive_failures_.load(std::memory_order_relaxed) < 5u);
+    bool jitter_on   = window_open && !msaa &&
+                       !logged_missing_shaders_.load(std::memory_order_relaxed) &&
+                       (consecutive_failures_.load(std::memory_order_relaxed) < 5u);
     bool track_objs  = window_open && config_vehicle_mv_atomic() && !msaa;
     float expected_aspect = expected_aspect_.load(std::memory_order_relaxed);
 
@@ -1827,6 +1870,15 @@ void UpscalerEngine::resolve_scene_color(
 
     if (!first_resolve_logged_) {
         first_resolve_logged_ = true;
+        first_resolve_done_.store(true, std::memory_order_release);
+        probe_candidate_shaders_.store(false, std::memory_order_release);
+        logged_missing_shaders_.store(false, std::memory_order_release);
+        if (!auto_learned_postfx_) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!unknown_ps_hashes_.empty()) {
+                std::unordered_map<uint64_t, UnknownPsInfo>().swap(unknown_ps_hashes_);
+            }
+        }
         log_info("first resolve succeeded.");
     }
 }
@@ -1863,8 +1915,8 @@ bool UpscalerEngine::handle_upscale_chain(
             }
         }
 
-        // Post FX = Normal (or rain-stop transition) fallback: if the half-res bloom trigger did not fire
-        // this frame, resolve directly before GTA V's composite tonemap draw using PS t5 scene color.
+        // Post FX = Normal / Shader Quality = Normal (or rain-stop transition) fallback: if the half-res
+        // bloom trigger did not fire this frame, resolve directly before GTA V's composite tonemap draw.
         if (!resolved_this_frame_.load(std::memory_order_relaxed) &&
             !attempted_resolve_this_frame_ &&
             in_scene_window_.load(std::memory_order_relaxed) &&
@@ -1872,24 +1924,56 @@ bool UpscalerEngine::handle_upscale_chain(
             render_w_ > 0 && render_h_ > 0 &&
             config_get().mode != AAMode::Off) {
 
-            ComPtr<ID3D11ShaderResourceView> t5_srv;
-            ctx->PSGetShaderResources(5, 1, &t5_srv);
-            if (t5_srv) {
-                ComPtr<ID3D11Resource> t5_res;
-                t5_srv->GetResource(&t5_res);
-                ComPtr<ID3D11Texture2D> scene_tex;
-                if (t5_res && SUCCEEDED(t5_res.As(&scene_tex)) &&
-                    scene_tex.Get() != scene_depth_.Get() &&
-                    scene_tex.Get() != pre_glass_depth_.Get()) {
-                    D3D11_TEXTURE2D_DESC scene_desc{};
-                    scene_tex->GetDesc(&scene_desc);
-                    if (scene_desc.SampleDesc.Count > 1) {
-                        msaa_detected_.store(true, std::memory_order_relaxed);
-                    } else if (scene_desc.Width == render_w_ && scene_desc.Height == render_h_ &&
-                               BackendTAA::to_depth_srv_format(scene_desc.Format) == DXGI_FORMAT_UNKNOWN) {
-                        resolve_scene_color(ctx, scene_tex.Get(), t5_srv.Get(), scene_desc, true);
+            ComPtr<ID3D11ShaderResourceView> scene_srv;
+            ComPtr<ID3D11Texture2D>          scene_tex;
+            D3D11_TEXTURE2D_DESC             scene_desc{};
+            bool                             found_scene = false;
+
+            auto try_slot = [&](UINT slot, bool require_hdr) -> bool {
+                ComPtr<ID3D11ShaderResourceView> srv;
+                ctx->PSGetShaderResources(slot, 1, &srv);
+                if (!srv) return false;
+                ComPtr<ID3D11Resource> res;
+                srv->GetResource(&res);
+                ComPtr<ID3D11Texture2D> tex;
+                if (!res || FAILED(res.As(&tex)) ||
+                    tex.Get() == scene_depth_.Get() ||
+                    tex.Get() == pre_glass_depth_.Get())
+                    return false;
+                D3D11_TEXTURE2D_DESC td{};
+                tex->GetDesc(&td);
+                if (td.SampleDesc.Count > 1) {
+                    msaa_detected_.store(true, std::memory_order_relaxed);
+                    return false;
+                }
+                if (td.Width != render_w_ || td.Height != render_h_ ||
+                    BackendTAA::to_depth_srv_format(td.Format) != DXGI_FORMAT_UNKNOWN)
+                    return false;
+                if (require_hdr && !is_hdr_float_format(td.Format))
+                    return false;
+                scene_srv  = std::move(srv);
+                scene_tex  = std::move(tex);
+                scene_desc = td;
+                return true;
+            };
+
+            const UINT pref_slot = (composite_scene_slot_ < 16u) ? static_cast<UINT>(composite_scene_slot_) : 5u;
+            found_scene = try_slot(pref_slot, false);
+            if (!found_scene && pref_slot != 5u) {
+                found_scene = try_slot(5u, false);
+            }
+            if (!found_scene) {
+                for (UINT s = 0; s < 16u; ++s) {
+                    if (s == pref_slot || s == 5u) continue;
+                    if (try_slot(s, true)) {
+                        composite_scene_slot_ = static_cast<uint8_t>(s);
+                        found_scene = true;
+                        break;
                     }
                 }
+            }
+            if (found_scene && scene_tex && scene_srv) {
+                resolve_scene_color(ctx, scene_tex.Get(), scene_srv.Get(), scene_desc, true);
             }
         }
     }
@@ -1934,10 +2018,11 @@ bool UpscalerEngine::handle_upscale_chain(
         }
     }
 
-    // Fallback for composite when DOF/post-FX replaced scene_tex at PS t5
-    if (is_composite && !replaced_any && raw_srvs[5] && render_w_ > 0 && render_h_ > 0) {
+    // Fallback for composite when DOF/post-FX replaced scene_tex at PS composite scene slot (t5 or auto-learned)
+    const UINT comp_slot = (composite_scene_slot_ < 16u) ? static_cast<UINT>(composite_scene_slot_) : 5u;
+    if (is_composite && !replaced_any && raw_srvs[comp_slot] && render_w_ > 0 && render_h_ > 0) {
         ComPtr<ID3D11Resource> res;
-        raw_srvs[5]->GetResource(&res);
+        raw_srvs[comp_slot]->GetResource(&res);
         ComPtr<ID3D11Texture2D> tex;
         if (res && SUCCEEDED(res.As(&tex))) {
             ID3D11Texture2D* tex_ptr = tex.Get();
@@ -1946,9 +2031,9 @@ bool UpscalerEngine::handle_upscale_chain(
                 tex_ptr->GetDesc(&td);
                 if (td.Width == render_w_ && td.Height == render_h_ && td.SampleDesc.Count == 1 &&
                     BackendTAA::to_depth_srv_format(td.Format) == DXGI_FORMAT_UNKNOWN) {
-                    patched_srvs[5] = upscaled_srv_.Get();
+                    patched_srvs[comp_slot] = upscaled_srv_.Get();
                     replaced_any = true;
-                    first_replaced_slot = 5;
+                    first_replaced_slot = static_cast<int>(comp_slot);
                 }
             }
         }
@@ -2062,6 +2147,122 @@ bool UpscalerEngine::handle_upscale_chain(
     return true;
 }
 
+void UpscalerEngine::probe_candidate_postfx_draw(ID3D11DeviceContext* ctx) {
+    if (!ctx || cur_ps_handle_ == 0 || candidate_ps_count_ >= kMaxCandidatePsLog ||
+        render_w_ == 0 || render_h_ == 0)
+        return;
+
+    // Genuine Post-FX & Composite passes NEVER bind a Depth-Stencil View (filters out SSAO, deferred lighting, sky, glass)
+    ComPtr<ID3D11RenderTargetView> rtv0;
+    ComPtr<ID3D11DepthStencilView> dsv;
+    ctx->OMGetRenderTargets(1, &rtv0, &dsv);
+    if (!rtv0 || dsv) return;
+
+    ComPtr<ID3D11Resource> rtv_res;
+    rtv0->GetResource(&rtv_res);
+    ComPtr<ID3D11Texture2D> rtv_tex;
+    if (!rtv_res || FAILED(rtv_res.As(&rtv_tex))) return;
+
+    D3D11_TEXTURE2D_DESC rtv_desc{};
+    rtv_tex->GetDesc(&rtv_desc);
+
+    const bool is_half_res =
+        (rtv_desc.Width * 2 + 2 >= render_w_ && rtv_desc.Width * 2 <= render_w_ + 2 &&
+         rtv_desc.Height * 2 + 2 >= render_h_ && rtv_desc.Height * 2 <= render_h_ + 2);
+    const bool is_full_res =
+        (rtv_desc.Width == render_w_ && rtv_desc.Height == render_h_) ||
+        (display_w_ > 0 && display_h_ > 0 && rtv_desc.Width == display_w_ && rtv_desc.Height == display_h_);
+
+    const bool is_half_hdr = is_half_res && is_hdr_float_format(rtv_desc.Format);
+    const bool is_full_ldr = is_full_res && is_ldr_unorm_format(rtv_desc.Format);
+    if (!is_half_hdr && !is_full_ldr) return;
+
+    // Scan PS t0..t15 (preferring t5 first) strictly for full-res HDR float scene color (R16G16B16A16F / R11G11B10F)
+    ComPtr<ID3D11ShaderResourceView> srvs_ref[16];
+    ID3D11ShaderResourceView* raw_srvs[16] = {};
+    ctx->PSGetShaderResources(0, 16, raw_srvs);
+    for (UINT s = 0; s < 16; ++s) srvs_ref[s].Attach(raw_srvs[s]);
+
+    int matched_slot = -1;
+    DXGI_FORMAT matched_in_fmt = DXGI_FORMAT_UNKNOWN;
+    auto check_slot = [&](UINT s) -> bool {
+        if (!raw_srvs[s]) return false;
+        ComPtr<ID3D11Resource> res;
+        raw_srvs[s]->GetResource(&res);
+        ComPtr<ID3D11Texture2D> tex;
+        if (!res || FAILED(res.As(&tex))) return false;
+        if (tex.Get() == scene_depth_.Get() || tex.Get() == pre_glass_depth_.Get()) return false;
+        D3D11_TEXTURE2D_DESC td{};
+        tex->GetDesc(&td);
+        if (td.SampleDesc.Count > 1 || td.Width != render_w_ || td.Height != render_h_)
+            return false;
+        if (!is_hdr_float_format(td.Format))
+            return false;
+        matched_in_fmt = td.Format;
+        return true;
+    };
+
+    if (check_slot(5)) {
+        matched_slot = 5;
+    } else {
+        for (UINT s = 0; s < 16; ++s) {
+            if (s != 5 && check_slot(s)) {
+                matched_slot = static_cast<int>(s);
+                break;
+            }
+        }
+    }
+    if (matched_slot < 0) return;
+
+    bool has_vs_t1 = false;
+    {
+        ComPtr<ID3D11ShaderResourceView> vs_t1;
+        ctx->VSGetShaderResources(1, 1, &vs_t1);
+        if (vs_t1) {
+            ComPtr<ID3D11Resource> vres;
+            vs_t1->GetResource(&vres);
+            ComPtr<ID3D11Texture2D> vtex;
+            if (vres && SUCCEEDED(vres.As(&vtex))) {
+                D3D11_TEXTURE2D_DESC vd{};
+                vtex->GetDesc(&vd);
+                has_vs_t1 = (vd.Width * vd.Height <= 4 && vd.Format == DXGI_FORMAT_R32G32B32A32_FLOAT);
+            }
+        }
+    }
+
+    UnknownPsInfo info{};
+    bool known_trig = false;
+    bool known_comp = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = unknown_ps_hashes_.find(cur_ps_handle_);
+        if (it != unknown_ps_hashes_.end()) {
+            info = it->second;
+        }
+        auto pit = pipelines_.find(cur_ps_handle_);
+        if (pit != pipelines_.end()) {
+            if (info.hash == 0) info.hash = pit->second.hash;
+            known_trig = pit->second.is_trigger;
+            known_comp = pit->second.is_composite;
+        }
+    }
+
+    uint32_t same_kind_cnt = 0;
+    for (uint32_t i = 0; i < candidate_ps_count_; ++i) {
+        if (candidate_ps_[i].handle == cur_ps_handle_ &&
+            candidate_ps_[i].srv_slot == static_cast<uint8_t>(matched_slot))
+            return;
+        if (candidate_ps_[i].is_half_res == is_half_hdr) same_kind_cnt++;
+    }
+    // Keep at most 3 of each kind (half-res HDR trigger / full-res HDR->LDR composite)
+    if (same_kind_cnt >= 3u) return;
+    candidate_ps_[candidate_ps_count_++] = CandidatePsLog{
+        cur_ps_handle_, info.hash, rtv_desc.Width, rtv_desc.Height, info.code_size,
+        static_cast<uint32_t>(matched_in_fmt), static_cast<uint32_t>(rtv_desc.Format),
+        static_cast<uint8_t>(matched_slot), is_half_hdr, is_full_ldr, known_trig, known_comp, has_vs_t1
+    };
+}
+
 bool UpscalerEngine::on_draw(
     reshade::api::command_list* cmd,
     uint32_t vertex_or_index_count, uint32_t instance_count,
@@ -2080,6 +2281,10 @@ bool UpscalerEngine::on_draw(
 
     auto* ctx = reinterpret_cast<ID3D11DeviceContext*>(cmd->get_native());
     if (!ctx) return false;
+
+    if (probe_candidate_shaders_.load(std::memory_order_relaxed) && vertex_or_index_count <= 6) {
+        probe_candidate_postfx_draw(ctx);
+    }
 
     if (cur_ps_is_trigger_) {
         handle_postfx_trigger(ctx);
@@ -2226,15 +2431,110 @@ void UpscalerEngine::on_present(reshade::api::command_queue* queue, reshade::api
     bool active = (cfg.mode != AAMode::Off) && !msaa_now;
     camera_.advance_frame(render_w_, render_h_, display_w_, display_h_, active);
 
-    if (!logged_missing_shaders_ && cfg.mode != AAMode::Off && !msaa_now &&
-        camera_.total_captures() > 120 && resolves_total_ == 0 &&
-        known_pipe_count_.load(std::memory_order_relaxed) == 0) {
-        logged_missing_shaders_ = true;
-        log_warn("upscaler: 120+ camera frames captured with 0 matched GTA V Post-FX/Composite shaders — graphics pack may have recompiled postfx.fxc or ENB is intercepting shaders.");
+    const bool was_resolved = resolved_this_frame_.load(std::memory_order_relaxed);
+    const uint64_t cam_caps_now = camera_.total_captures();
+    const bool cam_active_this_frame = (cam_caps_now > last_present_cam_cap_);
+    last_present_cam_cap_ = cam_caps_now;
+
+    if (probe_candidate_shaders_.load(std::memory_order_relaxed)) {
+        // Completed 1-frame surgical HDR Post-FX / Composite probe (dsv == nullptr, HDR float -> half-res HDR or full-res LDR)
+        probe_candidate_shaders_.store(false, std::memory_order_release);
+
+        // Prefer canonical PS t5 composites when present so post-tonemap draws with stale HDR SRVs on t6..t15 are ignored
+        bool has_t5_comp = false;
+        for (uint32_t i = 0; i < candidate_ps_count_; ++i) {
+            if (candidate_ps_[i].is_hdr_to_ldr && candidate_ps_[i].srv_slot == 5u) {
+                has_t5_comp = true;
+                break;
+            }
+        }
+
+        uint32_t newly_learned = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            for (uint32_t i = 0; i < candidate_ps_count_ && auto_learned_count_ < kMaxAutoLearnedPipes; ++i) {
+                const auto& c = candidate_ps_[i];
+                if (c.handle == 0) continue;
+                const bool comp_slot_ok = (!has_t5_comp || c.srv_slot == 5u);
+                const bool learn_comp = c.is_hdr_to_ldr && comp_slot_ok && !c.is_known_comp;
+                const bool learn_trig = c.is_half_res && c.has_vs_t1 && c.srv_slot == 5u && !c.is_known_trig;
+                if (!learn_comp && !learn_trig) continue;
+
+                auto& pi = pipelines_[c.handle];
+                if (pi.hash == 0) pi.hash = c.hash;
+                if (learn_trig) pi.is_trigger   = true;
+                if (learn_comp) {
+                    pi.is_composite = true;
+                    if (c.srv_slot == 5u || !has_t5_comp) {
+                        composite_scene_slot_ = c.srv_slot;
+                    }
+                }
+                auto_learned_count_++;
+                newly_learned++;
+            }
+            if (newly_learned > 0) {
+                rebuild_fast_pipe_table_locked();
+                if (auto_learned_count_ >= kMaxAutoLearnedPipes && !unknown_ps_hashes_.empty()) {
+                    std::unordered_map<uint64_t, UnknownPsInfo>().swap(unknown_ps_hashes_);
+                }
+            }
+        }
+
+        if (newly_learned > 0) {
+            auto_learned_postfx_ = true;
+            auto_reprobe_miss_   = 0;
+            logged_missing_shaders_.store(false, std::memory_order_release);
+            std::ostringstream oss;
+            oss << "upscaler: auto-learned " << newly_learned << " Post-FX/Composite PS (Post FX Normal / custom pack): ";
+            bool first_logged = true;
+            for (uint32_t i = 0; i < candidate_ps_count_; ++i) {
+                const auto& c = candidate_ps_[i];
+                const bool comp_slot_ok = (!has_t5_comp || c.srv_slot == 5u);
+                if (!((c.is_hdr_to_ldr && comp_slot_ok) || (c.is_half_res && c.has_vs_t1 && c.srv_slot == 5u))) continue;
+                if (!first_logged) oss << ", ";
+                first_logged = false;
+                oss << "0x" << std::hex << std::setw(8) << std::setfill('0') << c.hash << std::dec
+                    << " [" << (c.is_half_res ? "trigger" : "composite")
+                    << " t" << static_cast<unsigned>(c.srv_slot)
+                    << " fmt=" << c.in_fmt << "->" << c.out_fmt
+                    << " rtv=" << c.rtv_w << "x" << c.rtv_h
+                    << " vs_t1=" << (c.has_vs_t1 ? 1 : 0)
+                    << " " << c.code_size << "B]";
+            }
+            log_info(oss.str());
+        } else if (resolves_total_ == 0) {
+            logged_missing_shaders_.store(true, std::memory_order_release);
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                std::unordered_map<uint64_t, UnknownPsInfo>().swap(unknown_ps_hashes_);
+            }
+            std::ostringstream hdr;
+            hdr << "upscaler: 60+ camera frames captured with 0 resolves (known_pipes="
+                << known_pipe_count_.load(std::memory_order_relaxed)
+                << " render=" << render_w_ << "x" << render_h_
+                << " display=" << display_w_ << "x" << display_h_
+                << ") — no HDR Post-FX/Composite pass detected (check GTA V Post FX / Shader Quality = High+, custom postfx.fxc, or ENB); pausing jitter.";
+            log_warn(hdr.str());
+        }
+    } else if (!logged_missing_shaders_.load(std::memory_order_relaxed) && cfg.mode != AAMode::Off && !msaa_now &&
+               cam_caps_now > 60 && resolves_total_ == 0) {
+        // Arm a single diagnostic & auto-learning probe frame for Post FX = Normal / Shader Quality = Normal / custom postfx.fxc
+        candidate_ps_count_ = 0;
+        probe_candidate_shaders_.store(true, std::memory_order_release);
+    } else if (auto_learned_postfx_ && cfg.mode != AAMode::Off && !msaa_now &&
+               auto_learned_count_ < kMaxAutoLearnedPipes) {
+        if (was_resolved) {
+            auto_reprobe_miss_ = 0;
+        } else if (cam_active_this_frame) {
+            if (++auto_reprobe_miss_ >= 6u) {
+                auto_reprobe_miss_  = 0;
+                candidate_ps_count_ = 0;
+                probe_candidate_shaders_.store(true, std::memory_order_release);
+            }
+        }
     }
 
     // Update expected post-FX triggers per frame (1 in clear weather, 2+ in rain with mid-scene rain-drop copy)
-    const bool was_resolved = resolved_this_frame_.load(std::memory_order_relaxed);
     const bool rain_stop_transition = (!was_resolved && triggers_this_frame_ > 0 &&
                                        triggers_this_frame_ < expected_triggers_per_frame_);
     if (triggers_this_frame_ > 0) {

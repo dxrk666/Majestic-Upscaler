@@ -1,8 +1,8 @@
 #include <winver.h>
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 2,0,5,0
- PRODUCTVERSION 2,0,5,0
+ FILEVERSION 2,1,0,0
+ PRODUCTVERSION 2,1,0,0
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS VS_FF_DEBUG
@@ -20,15 +20,15 @@ BEGIN
             VALUE "CompanyName",      "D666"
             VALUE "LegalCopyright",   "Copyright (C) 2026 D666"
 #ifdef MAJESTIC_DEV_CAPTURE
-            VALUE "FileDescription",  "Majestic Upscaler v2.0.5-dev by D666 - ReShade 6 Add-on (DLSS / FSR 3.1 / TAA + Dev Capture)"
+            VALUE "FileDescription",  "Majestic Upscaler v2.1.0-dev by D666 - ReShade 6 Add-on (DLSS / FSR 3.1 / TAA + Dev Capture)"
 #else
-            VALUE "FileDescription",  "Majestic Upscaler v2.0.5 by D666 - ReShade 6 Add-on (NVIDIA DLSS / AMD FSR 3.1 / Built-in TAA)"
+            VALUE "FileDescription",  "Majestic Upscaler v2.1.0 by D666 - ReShade 6 Add-on (NVIDIA DLSS / AMD FSR 3.1 / Built-in TAA)"
 #endif
-            VALUE "FileVersion",      "2.0.5.0"
+            VALUE "FileVersion",      "2.1.0.0"
             VALUE "InternalName",     "Majestic_Upscaler"
             VALUE "OriginalFilename", "Majestic_Upscaler.addon64"
             VALUE "ProductName",      "Majestic Upscaler"
-            VALUE "ProductVersion",   "2.0.5.0"
+            VALUE "ProductVersion",   "2.1.0.0"
         END
     END
     BLOCK "VarFileInfo"

@@ -7,7 +7,7 @@
 ### ReShade 6 аддон: NVIDIA DLSS · AMD FSR 3.1 · TAA для GTA V Legacy & Majestic RP
 
 [![CI Build](https://img.shields.io/github/actions/workflow/status/dxrk666/Majestic-Upscaler/build.yml?branch=main&style=for-the-badge&label=CI%20Build)](https://github.com/dxrk666/Majestic-Upscaler/actions/workflows/build.yml)
-[![Version](https://img.shields.io/badge/release-v2.0.5-E81C5A?style=for-the-badge)](https://github.com/dxrk666/Majestic-Upscaler/releases/latest)
+[![Version](https://img.shields.io/badge/release-v2.1.0-E81C5A?style=for-the-badge)](https://github.com/dxrk666/Majestic-Upscaler/releases/latest)
 [![Platform](https://img.shields.io/badge/GTA%20V%20Legacy-D3D11%20x64-1D2230?style=for-the-badge)](https://github.com/dxrk666/Majestic-Upscaler)
 [![ReShade](https://img.shields.io/badge/ReShade-6.7.3%2B%20(Full%20Add--on)-1ACE86?style=for-the-badge)](https://reshade.me/)
 [![License](https://img.shields.io/badge/license-MIT-96A1B6?style=for-the-badge)](LICENSE)
@@ -48,10 +48,10 @@
 | **AMD FSR 3.1** | NVIDIA (GTX/RTX), AMD, Intel | `FSR\amd_fidelityfx_dx12.dll` *(системный DX12)* | Native AA (`1:1`) и Upscaling (`< 1.0`) | Встроенный D3D11→D3D12 interop sidecar, **Reactive Mask**, встроенный RCAS |
 | **Встроенный TAA** | Любые D3D11 GPU | **Не требуются** | Native AA (`1:1`) | HDR-safe Catmull-Rom, Karis YCoCg variance clipping, геометрическая деокклюзия глубины, Anti-Flicker |
 
-### Ключевые инженерные решения `v2.0.5`
-- **3D Motion Vectors с Rigid-Body консенсусом** — кластерное пообъектное отслеживание движущихся авто, мотоциклов, колёс и пешеходов на скоростях **440+ км/ч** и при просадках фреймтайма без перекрёстных артефактов сабмешей.
+### Ключевые инженерные решения `v2.1.0`
+- **3D Motion Vectors с Rigid-Body консенсусом (до 32 объектов одновременно)** — кластерное пообъектное отслеживание до **32** движущихся авто, мотоциклов, колёс и пешеходов на скоростях **440+ км/ч** и при просадках фреймтайма без перекрёстных артефактов сабмешей.
 - **Умная адаптивная экспозиция (`AdaptiveExp`) + `Night-Only HDR LED Guard`** — днём, в пасмурную погоду и на закате (`t1.a >= 0.035`) `HDR LED Guard` автоматически отключается (**0.000% изменённых пикселей**, нулевая вибрация текстур), а в глубокой ночи плавно восстанавливает `1:1` яркость стоячих и крутящихся LED-спиц при `0.00%` шлейфов на `340+ км/ч`.
-- **Полная поддержка `5:4` / `4:3` / `21:9` и `Post FX: Стандарт`** — корректный захват камеры при растянутых соотношениях сторон и автоматический Composite-fallback триггер, если полуразрешённый Post-FX проход отключён.
+- **Полная поддержка `5:4` / `4:3` / `3:2` / `21:9`, `Post FX / Шейдеры: Стандарт` и автопоиск `postfx.fxc`** — корректный захват камеры при любых растянутых соотношениях сторон и автоматический HDR→LDR автопоиск Post-FX / Composite шейдеров (с автопаузой джиттера и логированием CRC32 в `ReShade.log` при несовместимом графпаке или ENB).
 - **Pre-Alpha Glass Depth & Reactive Mask** — захват глубины до прозрачных стёкол + реактивная маска для дождя, фар, неона и мокрого асфальта.
 - **Настоящий апскейлинг через Frame Scaling `< 1.0`** — перенаправление composite RTV до нативного разрешения монитора с автокоррекцией Texture LOD Bias (живой сдвиг без перезапуска игры).
 - **Web UI / Overlay Device Gate** — строгая привязка к окну `grcWindow` и D3D11 FL 11_0+: полностью игнорирует CEF/браузер Majestic RP, NUI и сторонние оверлеи.
@@ -68,9 +68,9 @@
 *(Если ставите ReShade отдельно с [reshade.me](https://reshade.me/) — выбирайте версию **6.7.3+ with full add-on support**, обычная сборка без add-on support блокирует `.addon64`.)*
 
 ### Шаг 2 — Скачайте архив из Releases
-Откройте [**Releases → v2.0.5**](https://github.com/dxrk666/Majestic-Upscaler/releases/latest) — доступны варианты на выбор:
-- **`Majestic_Upscaler_v2.0.5_Full_Pack.zip`** — полный готовый пакет (`Majestic_Upscaler.addon64` + `DLSS` + `FSR 3.1`) для быстрой установки;
-- **`Majestic_Upscaler_v2.0.5_Clean_NoProprietaryDLLs.zip`** — чистый архив **без проприетарных DLL** (только MIT-аддон `Majestic_Upscaler.addon64` + документация; подходит для модерации лаунчера, работы со встроенным TAA или самостоятельного добавления официальных DLL от NVIDIA/AMD);
+Откройте [**Releases → v2.1.0**](https://github.com/dxrk666/Majestic-Upscaler/releases/latest) — доступны варианты на выбор:
+- **`Majestic_Upscaler_v2.1.0_Full_Pack.zip`** — полный готовый пакет (`Majestic_Upscaler.addon64` + `DLSS` + `FSR 3.1`) для быстрой установки;
+- **`Majestic_Upscaler_v2.1.0_Clean_NoProprietaryDLLs.zip`** — чистый архив **без проприетарных DLL** (только MIT-аддон `Majestic_Upscaler.addon64` + документация; подходит для модерации лаунчера, работы со встроенным TAA или самостоятельного добавления официальных DLL от NVIDIA/AMD);
 - **`Majestic_Upscaler.addon64`** + **`SHA256SUMS.txt`** — отдельный бинарник и контрольные суммы SHA-256 для проверки целостности.
 
 Проверка контрольной суммы в PowerShell:
@@ -87,7 +87,7 @@ Get-FileHash .\Majestic_Upscaler.addon64 -Algorithm SHA256
 ```text
 mods\graphics\
 ├── dxgi.dll                          (ReShade 6 из Majestic Launcher)
-├── Majestic_Upscaler.addon64         (аддон v2.0.5)
+├── Majestic_Upscaler.addon64         (аддон v2.1.0)
 ├── DLSS\
 │   └── nvngx_dlss.dll                (опционально, для NVIDIA RTX — DLSS / DLAA)
 └── FSR\
@@ -99,6 +99,8 @@ mods\graphics\
 - **FXAA**: `Выкл`
 - **MSAA**: `Выкл` *(обязательно — при включённом MSAA апскейлер автоматически ставится на паузу)*
 - **NVIDIA TXAA**: `Выкл`
+- **Спецэффекты (Post FX)**: `Высоко` или выше *(рекомендуется для полного HDR-конвейера; при `Стандарт` в `v2.1.0` включается автопоиск композита)*
+- **Качество шейдеров**: `Высоко` или выше *(рекомендуется)*
 - **Анизотропная фильтрация**: `x16`
 
 Откройте **Настройки → Дополнительные настройки изображения → Масштабирование разрешения (Frame Scaling)**:
@@ -162,9 +164,15 @@ cd Majestic-Upscaler
 # (Опционально) перекомпилировать все 9 HLSL-шейдеров:
 scripts\build_shaders.bat
 
-# Сборка публичного релиза (x64, /W4, CFG/CET/ASLR/DEP):
-cmake -S . -B build -DMAJESTIC_DEV_CAPTURE=OFF
+# Сборка публичного релиза + CPU unit-тестов (x64, /W4, CFG/CET/ASLR/DEP):
+cmake -S . -B build -DMAJESTIC_DEV_CAPTURE=OFF -DMAJESTIC_BUILD_TESTS=ON
 cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+
+# (Опционально, локально на ПК с GPU и Windows Graphics Tools) D3D11/D3D12 Debug Layer:
+cmake -S . -B build -DMAJESTIC_BUILD_GPU_DIAG=ON
+cmake --build build --config Release --target majestic_d3d_debug_layer
+.\build\Release\majestic_d3d_debug_layer.exe --dll-dir .
 ```
 
 Готовый файл появится по пути `build\Release\Majestic_Upscaler.addon64`.

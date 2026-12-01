@@ -1,5 +1,19 @@
 # Changelog
 
+## v2.1.0 (2026-11-30) — 32-Object 3D Motion Vectors, CTest CI Suite, D3D11/D3D12 Debug Layer Verification & Post-FX CRC32 Auto-Diagnostics
+- **Expanded 3D Rigid-Body Motion Vectors (`16 -> 32` Simultaneous Moving Objects)**:
+  - Raised `CameraTracker::kMaxMovingObjectsGPU` from `16` to `32` (`src/camera_tracker.h`, `src/backend_taa.cpp`, `shaders/motion_vectors.hlsl` → `src/generated/motion_vectors_cs.h`, `CB1[288]`), doubling simultaneous moving-vehicle/pedestrian OBB capacity in dense Majestic RP traffic and highway convoys with compile-time layout `static_assert`.
+- **Native Frame-1 `Post FX = Normal` + `Shader Quality = Normal` Hashes & HDR→LDR Auto-Discovery (`src/gtav_hashes.h`, `src/upscaler_engine.h/.cpp`, `src/ui_overlay.cpp`)**:
+  - Added verified vanilla `Post FX = Normal` / `Shader Quality = Normal` pixel shader CRC32 hashes directly to `gtav_hashes.h` (`0x847418F4` half-res HDR trigger + `0xFE590FEF`, `0x4F571028` composite tonemaps — `158` total hashes) for instant frame-1 activation with zero probe delay.
+  - Added a 1-frame HDR-gated auto-discovery & CRC32 logging safety net (`dsv == nullptr`, HDR float `R16G16B16A16F`/`R11G11B10F` → half-res HDR trigger or full-res LDR UNORM composite, prioritizing `PS t5`) for custom `postfx.fxc` graphics packs (Redux / NVE / QuantV) or future GTA V patches, with zero overhead on standard installs (freed immediately on frame 1).
+  - Fixed header status chip showing green `ACTIVE` while `resolves_total == 0` (now shows amber `STANDBY` → coral `NO POST-FX`), and automatically pauses camera projection jitter if no HDR Post-FX pass is found so the screen never shakes.
+- **Automated Pure-CPU CTest Suite (`tests/test_cpu_unit.cpp`, `CMakeLists.txt`, `.github/workflows/build.yml`)**:
+  - Added `9` standalone pure-CPU regression tests integrated into CTest and GitHub Actions CI (`MAJESTIC_BUILD_TESTS=ON`): matrix inversion/CRC32/Halton math, CB table compaction & `b4` wheel probing, Reversed-Z / planar-reflection guard / `5:4`–`21:9` aspect validation, `441 km/h` + `95 ms` hitch multi-part rigid consensus, `24`-part vehicle + adaptive cut thresholds, **`32`-object capacity stress test**, Config v6 migration & 4 profiles, DXGI copy/depth format compatibility, and `ScopedUpscaleDrawGuard` nesting.
+- **Optional Local D3D11/D3D12 Debug Layer Diagnostic Runner (`tests/diag_d3d_debug_layer.cpp`)**:
+  - Added optional local CMake target `majestic_d3d_debug_layer` (`-DMAJESTIC_BUILD_GPU_DIAG=ON`, `OFF` by default in CI) exercising full backend switching (`DLSS -> FSR 3.1 -> TAA -> Off -> DLSS`), live resizes, SRV/RTV/DSV hazards, and `ReportLiveDeviceObjects(DETAIL | IGNORE_INTERNAL)` for both D3D11 and D3D12 — verified at **0 CORRUPT / 0 ERROR / 0 WARNING** and **0 leaked COM objects**.
+- **Dead-Code Removal (`src/camera_tracker.h/.cpp`, `src/upscaler_engine.cpp`)**:
+  - Completely removed all unused `#ifdef MAJESTIC_L1_SHADOW` branches and dead `is_cached` plumbing (~283 lines removed).
+
 ## v2.0.5 (2026-11-30) — Audit Hardening, Concurrency Safety, GPU/Shader Refinements & FSR 3.1 Cleanup
 - **Concurrency, Lifecycle & D3D11/D3D12 Reliability (`P0` & `P1`)**:
   - **Bounded Rigid-Body Consensus (`camera_tracker.cpp`)**: Capped anchor hypotheses per vehicle group (`<= 4`, always anchored with `root_part`) with early exit on exact rigid consensus, preventing $O(N^4)$ CPU spikes in dense multi-part traffic scenes.

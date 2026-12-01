@@ -17,35 +17,6 @@ inline bool detect_sse41() noexcept {
 
 const bool g_has_sse41 = detect_sse41();
 
-#ifdef MAJESTIC_L1_SHADOW
-inline void read_4f(float* dst_aligned16, const float* src, bool is_cached) noexcept {
-    if (is_cached) {
-        std::memcpy(dst_aligned16, src, 16);
-    } else if (g_has_sse41 && (reinterpret_cast<uintptr_t>(src) & 15u) == 0) {
-        auto* s = reinterpret_cast<const __m128i*>(src);
-        auto* d = reinterpret_cast<__m128i*>(dst_aligned16);
-        _mm_store_si128(d, _mm_stream_load_si128(const_cast<__m128i*>(s)));
-    } else {
-        std::memcpy(dst_aligned16, src, 16);
-    }
-}
-
-inline void read_16f(float* dst_aligned16, const float* src, bool is_cached) noexcept {
-    if (is_cached) {
-        std::memcpy(dst_aligned16, src, 64);
-    } else if (g_has_sse41 && (reinterpret_cast<uintptr_t>(src) & 15u) == 0) {
-        auto* s = reinterpret_cast<const __m128i*>(src);
-        auto* d = reinterpret_cast<__m128i*>(dst_aligned16);
-        _mm_store_si128(d + 0, _mm_stream_load_si128(const_cast<__m128i*>(s + 0)));
-        _mm_store_si128(d + 1, _mm_stream_load_si128(const_cast<__m128i*>(s + 1)));
-        _mm_store_si128(d + 2, _mm_stream_load_si128(const_cast<__m128i*>(s + 2)));
-        _mm_store_si128(d + 3, _mm_stream_load_si128(const_cast<__m128i*>(s + 3)));
-    } else {
-        std::memcpy(dst_aligned16, src, 64);
-    }
-}
-#endif
-
 inline void stream_read_4f(float* dst_aligned16, const float* src) noexcept {
     if (g_has_sse41 && (reinterpret_cast<uintptr_t>(src) & 15u) == 0) {
         auto* s = reinterpret_cast<const __m128i*>(src);
@@ -123,26 +94,12 @@ constexpr size_t   kMaxMappedSlots = 16;
 constexpr uint32_t kTlsCellSize    = 2048; // 2048 * 8 B = 16 KB (fits inside 32-48 KB L1d cache)
 constexpr uint32_t kTlsCellMask    = kTlsCellSize - 1;
 
-#ifdef MAJESTIC_L1_SHADOW
-constexpr uint32_t kMaxShadowBytes = 512;
-
-struct MappedSlot {
-    uint64_t handle     = 0;
-    void*    ptr        = nullptr;
-    uint8_t* shadow_ptr = nullptr;
-    uint32_t size_bytes = 0;
-    uint32_t meta       = 0;
-    uint32_t cb_gen     = 0;
-    int8_t   shadow_idx = -1;
-};
-#else
 struct MappedSlot {
     uint64_t handle = 0;
     void*    ptr    = nullptr;
     uint32_t meta   = 0;
     uint32_t cb_gen = 0;
 };
-#endif
 
 // Lazily heap-allocated per active render/worker thread so PE static .tls stays < 128 B
 // (down from 66-75 KB per thread across all GTA V / CEF / audio / network threads) and fits in L1d.
@@ -153,10 +110,6 @@ struct alignas(64) ThreadLocalState {
     uint32_t   mapped_count = 0;
     uint32_t   cells_epoch  = 0;
     uint32_t   stripe_idx   = 0;
-#ifdef MAJESTIC_L1_SHADOW
-    uint16_t   shadow_used_mask = 0;
-    alignas(64) uint8_t shadows[kMaxMappedSlots][kMaxShadowBytes]{};
-#endif
     // Packed 8-byte spatial dedup entries: [63..48] = gen_lo (1..65535; 0 = empty), [47..0] = cell key
     uint64_t   cells[kTlsCellSize]{};
 };
@@ -187,69 +140,6 @@ inline ThreadLocalState* peek_tls_state() noexcept {
     return tls_state.get();
 }
 
-#ifdef MAJESTIC_L1_SHADOW
-inline int8_t tls_alloc_shadow(ThreadLocalState* st) noexcept {
-    uint16_t free_mask = static_cast<uint16_t>(~st->shadow_used_mask);
-    for (uint32_t i = 0; i < kMaxMappedSlots; ++i) {
-        if (free_mask & (1u << i)) {
-            st->shadow_used_mask |= static_cast<uint16_t>(1u << i);
-            return static_cast<int8_t>(i);
-        }
-    }
-    return -1;
-}
-
-inline void tls_free_shadow(ThreadLocalState* st, int8_t idx) noexcept {
-    if (st && idx >= 0 && idx < static_cast<int8_t>(kMaxMappedSlots)) {
-        st->shadow_used_mask &= static_cast<uint16_t>(~(1u << idx));
-    }
-}
-
-struct ShadowFlushGuard {
-    ThreadLocalState* st;
-    void*             dst;
-    void*             src;
-    uint32_t          sz;
-    int8_t            shadow_idx;
-    ~ShadowFlushGuard() {
-        if (src && dst && sz) {
-            std::memcpy(dst, src, sz);
-        }
-        tls_free_shadow(st, shadow_idx);
-    }
-};
-
-inline bool tls_record_map(ThreadLocalState* st, const MappedSlot& slot) noexcept {
-    for (uint32_t i = 0; i < st->mapped_count; ++i) {
-        if (st->mapped[i].handle == slot.handle) {
-            if (st->mapped[i].shadow_idx != slot.shadow_idx) {
-                tls_free_shadow(st, st->mapped[i].shadow_idx);
-            }
-            st->mapped[i] = slot;
-            return true;
-        }
-    }
-    // Never evict an active live slot (evicting a shadowed slot drops its VRAM flush and aliases memory)
-    if (st->mapped_count >= kMaxMappedSlots) {
-        return false;
-    }
-    st->mapped[st->mapped_count++] = slot;
-    tls_mapped_count_fast = st->mapped_count;
-    return true;
-}
-
-inline bool tls_take_map(ThreadLocalState* st, uint64_t handle, MappedSlot& out) noexcept {
-    for (uint32_t i = 0; i < st->mapped_count; ++i) {
-        if (st->mapped[i].handle == handle) {
-            out = st->mapped[i];
-            st->mapped[i] = st->mapped[--st->mapped_count];
-            tls_mapped_count_fast = st->mapped_count;
-            return true;
-        }
-    }
-    return false;
-}
-#else
 inline bool tls_record_map(ThreadLocalState* st, uint64_t handle, void* ptr, uint32_t meta, uint32_t cb_gen) noexcept {
     for (uint32_t i = 0; i < st->mapped_count; ++i) {
         if (st->mapped[i].handle == handle) {
@@ -278,7 +168,6 @@ inline bool tls_take_map(ThreadLocalState* st, uint64_t handle, MappedSlot& out)
     }
     return false;
 }
-#endif
 
 inline uint64_t pack_spatial_cell(float x, float y, float z, float inv_cell) noexcept {
     int32_t cx = static_cast<int32_t>(std::floor(x * inv_cell));
@@ -836,58 +725,6 @@ void CameraTracker::track_secondary_buffer(uint64_t buffer_handle, uint64_t size
     }
 }
 
-#ifdef MAJESTIC_L1_SHADOW
-void CameraTracker::on_map_buffer_if_tracked(
-    uint64_t buffer_handle, uint64_t offset, uint64_t size,
-    bool is_write_discard, void** data_inout, bool allow_shadow) {
-
-    if (buffer_handle == 0 || offset != 0 || !data_inout || !*data_inout) return;
-    const uint32_t meta = lookup_cb_meta(buffer_handle);
-    const uint32_t kind = meta & kCbKindMask;
-    if (kind != kCbKindPrimaryB1 && kind != kCbKindSecActive) return;
-
-    const uint32_t sz = (meta >> kCbSizeShift) & kCbSizeMask;
-    if (sz < 64u || (size != UINT64_MAX && size < sz)) return;
-
-    ThreadLocalState* st = get_tls_state();
-    if (!st) return;
-
-    MappedSlot slot{};
-    slot.handle     = buffer_handle;
-    slot.ptr        = *data_inout;
-    slot.size_bytes = sz;
-    slot.meta       = meta;
-    slot.cb_gen     = cb_gen_.load(std::memory_order_acquire);
-
-    bool already_mapped = false;
-    for (uint32_t i = 0; i < st->mapped_count; ++i) {
-        if (st->mapped[i].handle == buffer_handle) {
-            already_mapped = true;
-            break;
-        }
-    }
-    if (!already_mapped && st->mapped_count >= kMaxMappedSlots) {
-        return;
-    }
-
-    if (allow_shadow && is_write_discard && !already_mapped &&
-        (meta & kCbConfirmedBit) != 0 && sz <= kMaxShadowBytes) {
-        int8_t sidx = tls_alloc_shadow(st);
-        if (sidx >= 0) {
-            uint8_t* shadow = st->shadows[sidx];
-            std::memset(shadow, 0, sz);
-            slot.shadow_ptr = shadow;
-            slot.shadow_idx = sidx;
-            *data_inout     = shadow;
-        }
-    }
-
-    if (!tls_record_map(st, slot) && slot.shadow_idx >= 0) {
-        *data_inout = slot.ptr;
-        tls_free_shadow(st, slot.shadow_idx);
-    }
-}
-#else
 void CameraTracker::on_map_buffer_if_tracked(
     uint64_t buffer_handle, uint64_t offset, uint64_t size, void* mapped_ptr) {
 
@@ -903,7 +740,6 @@ void CameraTracker::on_map_buffer_if_tracked(
     if (!st) return;
     tls_record_map(st, buffer_handle, mapped_ptr, meta, cb_gen_.load(std::memory_order_acquire));
 }
-#endif
 
 UnmapResult CameraTracker::on_unmap_buffer(
     uint64_t buffer_handle, bool in_scene_window, bool jitter_enabled,
@@ -917,10 +753,6 @@ UnmapResult CameraTracker::on_unmap_buffer(
     if (!tls_take_map(st, buffer_handle, slot))
         return UnmapResult::None;
 
-#ifdef MAJESTIC_L1_SHADOW
-    ShadowFlushGuard flush_guard{ st, slot.ptr, slot.shadow_ptr, slot.size_bytes, slot.shadow_idx };
-#endif
-
     if (!slot.ptr || !in_scene_window)
         return UnmapResult::None;
 
@@ -930,12 +762,7 @@ UnmapResult CameraTracker::on_unmap_buffer(
     if (slot.cb_gen != cb_gen_.load(std::memory_order_acquire))
         return UnmapResult::None;
 
-#ifdef MAJESTIC_L1_SHADOW
-    const bool is_cached = (slot.shadow_ptr != nullptr);
-    auto* data = static_cast<float*>(is_cached ? static_cast<void*>(slot.shadow_ptr) : slot.ptr);
-#else
     auto* data = static_cast<float*>(slot.ptr);
-#endif
     const uint32_t meta = slot.meta;
     const uint32_t kind = meta & kCbKindMask;
     const uint32_t slot_sz = (meta >> kCbSizeShift) & kCbSizeMask;
@@ -945,11 +772,7 @@ UnmapResult CameraTracker::on_unmap_buffer(
         if (kind == kCbKindSecActive && slot_sz >= 64u && cur_valid_.load(std::memory_order_acquire)) {
             uint32_t sec_idx = (meta >> kCbSecIdxShift) & kCbSecIdxMask;
             if (sec_idx < sec_count_.load(std::memory_order_acquire)) {
-#ifdef MAJESTIC_L1_SHADOW
-                handle_secondary_unmap(buffer_handle, sec_idx, slot_sz, data, jitter_enabled, track_objects, is_cached);
-#else
                 handle_secondary_unmap(buffer_handle, sec_idx, slot_sz, data, jitter_enabled, track_objects);
-#endif
             }
         }
         return UnmapResult::None;
@@ -960,21 +783,13 @@ UnmapResult CameraTracker::on_unmap_buffer(
 
     // Primary b1 (g_rage_matrices) path
     alignas(16) float cam_row[4];
-#ifdef MAJESTIC_L1_SHADOW
-    read_4f(cam_row, data + 60, is_cached);
-#else
     stream_read_4f(cam_row, data + 60);
-#endif
     const float pos_sum = std::fabs(cam_row[0]) + std::fabs(cam_row[1]) + std::fabs(cam_row[2]);
 
     bool cam_ready = cur_valid_.load(std::memory_order_acquire);
     if (!cam_ready) {
         if (std::isfinite(pos_sum) && pos_sum >= 1e-3f) {
-#ifdef MAJESTIC_L1_SHADOW
-            ExtractStatus es = extract_camera_once(data, expected_aspect, is_cached);
-#else
             ExtractStatus es = extract_camera_once(data, expected_aspect);
-#endif
             if (es == ExtractStatus::Mirrored) {
                 return UnmapResult::Mirrored;
             }
@@ -992,20 +807,12 @@ UnmapResult CameraTracker::on_unmap_buffer(
         }
 
         if (track_objects && cur_obj_count_.load(std::memory_order_relaxed) < kMaxTrackedObjects) {
-#ifdef MAJESTIC_L1_SHADOW
-            record_object_if_dynamic(data, is_cached);
-#else
             record_object_if_dynamic(data);
-#endif
         }
         const float jx = jitter_ndc_x_.load(std::memory_order_relaxed);
         const float jy = jitter_ndc_y_.load(std::memory_order_relaxed);
         if (jitter_enabled && (jx != 0.0f || jy != 0.0f)) {
-#ifdef MAJESTIC_L1_SHADOW
-            apply_jitter_inplace(data, jx, jy, is_cached);
-#else
             apply_jitter_inplace(data, jx, jy);
-#endif
         }
     }
     return UnmapResult::None;
@@ -1032,7 +839,7 @@ static bool is_valid_world_matrix_for_wheels(const float* w) noexcept {
 
 __declspec(noinline) int32_t CameraTracker::probe_secondary_cb(
     uint64_t buffer_handle, uint32_t sec_idx, uint32_t slot_size_bytes,
-    const float* data, bool is_cached) {
+    const float* data) {
 
     auto& s = sec_cbs_[sec_idx];
     if (s.handle.load(std::memory_order_acquire) != buffer_handle || slot_size_bytes < 64u)
@@ -1060,11 +867,7 @@ __declspec(noinline) int32_t CameraTracker::probe_secondary_cb(
 
     const uint32_t sz = std::min(slot_size_bytes, 4096u);
     alignas(16) float buf[1024];
-    if (is_cached) {
-        std::memcpy(buf, data, sz);
-    } else {
-        stream_read_block(buf, data, sz);
-    }
+    stream_read_block(buf, data, sz);
 
     int32_t off = kSecUnprobed;
     const uint32_t vs_slot = s.vs_slot.load(std::memory_order_relaxed);
@@ -1143,16 +946,9 @@ __declspec(noinline) int32_t CameraTracker::probe_secondary_cb(
     return off;
 }
 
-#ifdef MAJESTIC_L1_SHADOW
-void CameraTracker::handle_secondary_unmap(
-    uint64_t buffer_handle, uint32_t sec_idx, uint32_t slot_size_bytes,
-    float* data, bool jitter_enabled, bool track_objects, bool is_cached) {
-#else
 void CameraTracker::handle_secondary_unmap(
     uint64_t buffer_handle, uint32_t sec_idx, uint32_t slot_size_bytes,
     float* data, bool jitter_enabled, bool track_objects) {
-    constexpr bool is_cached = false;
-#endif
     auto& s = sec_cbs_[sec_idx];
     if (s.handle.load(std::memory_order_acquire) != buffer_handle)
         return;
@@ -1162,7 +958,7 @@ void CameraTracker::handle_secondary_unmap(
         return;
 
     if (off == kSecUnprobed) {
-        off = probe_secondary_cb(buffer_handle, sec_idx, slot_size_bytes, data, is_cached);
+        off = probe_secondary_cb(buffer_handle, sec_idx, slot_size_bytes, data);
         if (off == kSecUnprobed || off == kSecIgnored)
             return;
     }
@@ -1176,19 +972,9 @@ void CameraTracker::handle_secondary_unmap(
         if (!do_jitter && !track_objects)
             return;
 
-#ifdef MAJESTIC_L1_SHADOW
-        alignas(16) float ww_buf[32];
-        float* ww = data;
-        if (!is_cached) {
-            read_16f(ww_buf, data, false);
-            read_16f(ww_buf + 16, data + 16, false);
-            ww = ww_buf;
-        }
-#else
         alignas(16) float ww[32];
         stream_read_16f(ww, data);
         stream_read_16f(ww + 16, data + 16);
-#endif
         if (!is_valid_world_matrix_for_wheels(ww))
             return;
 
@@ -1210,13 +996,7 @@ void CameraTracker::handle_secondary_unmap(
         wvp[4]  += jx * wvp[7];  wvp[5]  += jy * wvp[7];
         wvp[8]  += jx * wvp[11]; wvp[9]  += jy * wvp[11];
         wvp[12] += jx * wvp[15]; wvp[13] += jy * wvp[15];
-#ifdef MAJESTIC_L1_SHADOW
-        if (!is_cached) {
-            std::memcpy(data + 16, wvp, 64);
-        }
-#else
         std::memcpy(data + 16, wvp, 64);
-#endif
         total_jittered_.fetch_add(1, std::memory_order_relaxed);
         return;
     }
@@ -1230,17 +1010,8 @@ void CameraTracker::handle_secondary_unmap(
         return;
 
     float* target = data + (byte_off / 4);
-#ifdef MAJESTIC_L1_SHADOW
-    alignas(16) float vp_buf[16];
-    float* vp = target;
-    if (!is_cached) {
-        read_16f(vp_buf, target, false);
-        vp = vp_buf;
-    }
-#else
     alignas(16) float vp[16];
     stream_read_16f(vp, target);
-#endif
 
     // Safety check: only jitter when this upload actually carries the main camera's ViewProj
     if (!matches_mat4(vp, col_major ? cur_.vp_col_f : cur_.vp_row_f, 2e-2f))
@@ -1255,29 +1026,15 @@ void CameraTracker::handle_secondary_unmap(
         vp[0]  += jx * vp[12]; vp[1]  += jx * vp[13]; vp[2]  += jx * vp[14]; vp[3]  += jx * vp[15];
         vp[4]  += jy * vp[12]; vp[5]  += jy * vp[13]; vp[6]  += jy * vp[14]; vp[7]  += jy * vp[15];
     }
-#ifdef MAJESTIC_L1_SHADOW
-    if (!is_cached) {
-        std::memcpy(target, vp, 64);
-    }
-#else
     std::memcpy(target, vp, 64);
-#endif
     total_jittered_.fetch_add(1, std::memory_order_relaxed);
 }
 
-#ifdef MAJESTIC_L1_SHADOW
-CameraTracker::ExtractStatus CameraTracker::extract_camera_once(const float* data, float expected_aspect, bool is_cached) {
-    alignas(16) float local[48];
-    read_16f(local + 0,  data + 16, is_cached);
-    read_16f(local + 16, data + 32, is_cached);
-    read_16f(local + 32, data + 48, is_cached);
-#else
 CameraTracker::ExtractStatus CameraTracker::extract_camera_once(const float* data, float expected_aspect) {
     alignas(16) float local[48];
     stream_read_16f(local + 0,  data + 16);
     stream_read_16f(local + 16, data + 32);
     stream_read_16f(local + 32, data + 48);
-#endif
 
     if (!is_finite_mat(local, 48))
         return ExtractStatus::Rejected;
@@ -1426,16 +1183,10 @@ void CameraTracker::record_wheel_pos(float px, float py, float pz) {
     cur_wheel_count_.store(cnt + 1, std::memory_order_release);
 }
 
-#ifdef MAJESTIC_L1_SHADOW
-void CameraTracker::record_object_if_dynamic(const float* data, bool is_cached) {
-    alignas(16) float w_pos[4];
-    read_4f(w_pos, data + 12, is_cached);
-#else
 void CameraTracker::record_object_if_dynamic(const float* data) {
     // Fast pre-filter: read only the 16-byte translation row (w[12..15]) first
     alignas(16) float w_pos[4];
     stream_read_4f(w_pos, data + 12);
-#endif
 
     const float px = w_pos[0], py = w_pos[1], pz = w_pos[2];
     if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pz) || !std::isfinite(w_pos[3]))
@@ -1464,23 +1215,11 @@ void CameraTracker::record_object_if_dynamic(const float* data) {
     if (tls_cell_contains(st, cell_key, cur_gen))
         return;
 
-#ifdef MAJESTIC_L1_SHADOW
-    alignas(16) float w_local[16];
-    const float* w = data;
-    if (!is_cached) {
-        read_4f(w_local + 0, data + 0, false);
-        read_4f(w_local + 4, data + 4, false);
-        read_4f(w_local + 8, data + 8, false);
-        w_local[12] = w_pos[0]; w_local[13] = w_pos[1]; w_local[14] = w_pos[2]; w_local[15] = w_pos[3];
-        w = w_local;
-    }
-#else
     alignas(16) float w[16];
     stream_read_4f(w + 0, data + 0);
     stream_read_4f(w + 4, data + 4);
     stream_read_4f(w + 8, data + 8);
     w[12] = w_pos[0]; w[13] = w_pos[1]; w[14] = w_pos[2]; w[15] = w_pos[3];
-#endif
 
     if (!is_finite_mat(w, 12))
         return;
@@ -2267,19 +2006,9 @@ uint32_t CameraTracker::build_moving_objects(
     return out_count;
 }
 
-#ifdef MAJESTIC_L1_SHADOW
-void CameraTracker::apply_jitter_inplace(float* data, float jx, float jy, bool is_cached) {
-    alignas(16) float wvp_buf[16];
-    float* wvp = data + 32;
-    if (!is_cached) {
-        read_16f(wvp_buf, data + 32, false);
-        wvp = wvp_buf;
-    }
-#else
 void CameraTracker::apply_jitter_inplace(float* data, float jx, float jy) {
     alignas(16) float wvp[16];
     stream_read_16f(wvp, data + 32);
-#endif
 
     const float persp_w = std::fabs(wvp[3]) + std::fabs(wvp[7]) + std::fabs(wvp[11]);
     if (!(persp_w >= 1e-4f))
@@ -2290,13 +2019,7 @@ void CameraTracker::apply_jitter_inplace(float* data, float jx, float jy) {
     wvp[8]  += jx * wvp[11]; wvp[9]  += jy * wvp[11];
     wvp[12] += jx * wvp[15]; wvp[13] += jy * wvp[15];
 
-#ifdef MAJESTIC_L1_SHADOW
-    if (!is_cached) {
-        std::memcpy(data + 32, wvp, 64);
-    }
-#else
     std::memcpy(data + 32, wvp, 64);
-#endif
     total_jittered_.fetch_add(1, std::memory_order_relaxed);
 }
 

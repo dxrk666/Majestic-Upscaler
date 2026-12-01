@@ -38,7 +38,7 @@ cbuffer MotionParams : register(b0)
 
 cbuffer MovingObjectsCB : register(b1)
 {
-    MovingObject g_Objects[16];
+    MovingObject g_Objects[32];
 };
 
 Texture2D<float>    g_Depth          : register(t0); // Pre-glass opaque depth (or scene depth)
@@ -151,7 +151,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
     {
         bool   relReady = false;
         float3 relPos   = float3(0.0f, 0.0f, 0.0f);
-        uint   count    = min(g_ObjectCount, 16u);
+        uint   count    = min(g_ObjectCount, 32u);
         [loop]
         for (uint i = 0; i < count; ++i)
         {

@@ -1,6 +1,6 @@
 # Majestic Upscaler — Technical Architecture
 
-This document summarizes the rendering pipeline, camera/object tracking, exposure control, and safety mechanisms implemented in **Majestic Upscaler v2.0.5** for GTA V Legacy (D3D11 / ReShade 6).
+This document summarizes the rendering pipeline, camera/object tracking, exposure control, and safety mechanisms implemented in **Majestic Upscaler v2.1.0** for GTA V Legacy (D3D11 / ReShade 6).
 
 ---
 
@@ -37,7 +37,7 @@ Majestic RP and RageMP spawn multiple secondary D3D11 devices for CEF (Chromium 
 
 ### 3. Shared Motion Vectors, Glass Depth & Reactive Mask (`shaders/motion_vectors.hlsl`)
 - Reconstructs double-precision unjittered camera reprojection (`CurInvVP * PrevVP`) for static geometry in GTA V's reversed-Z depth buffer (`near = 1.0`, `far = 0.0`).
-- Evaluates up to 16 GPU-uploaded 3D oriented bounding boxes (`MovingObjectGPU`) per pixel for moving vehicles and peds.
+- Evaluates up to 32 GPU-uploaded 3D oriented bounding boxes (`MovingObjectGPU`, `CB1[288]`) per pixel for moving vehicles and peds.
 - Captures pre-alpha opaque depth (`on_copy_resource`) before translucent glass draws to keep vehicle interiors and windshields crisp.
 - Generates an `R8_UNORM` reactive mask (glass depth delta, high-HDR emissives, high-contrast speculars) shared by FSR 3.1 and Reference TAA.
 
@@ -57,5 +57,9 @@ Deep-night GTA V (`22:00–04:00`) presents an extreme HDR dynamic range challen
 ### 5. AMD FSR 3.1 D3D12 Sidecar (`src/d3d12_interop.cpp`, `src/backend_fsr3.cpp`)
 Runs `amd_fidelityfx_dx12.dll` on Windows 10/11's system DirectX 12 runtime via NT shared-handle D3D11↔D3D12 textures and shared `ID3D11Fence`/`ID3D12Fence` synchronization, writing motion vectors, reactive mask, and depth directly into shared interop textures to minimize copies.
 
-### 6. Build & Binary Security Hardening (`CMakeLists.txt`)
-Compiled with MSVC `/W4 /GS /sdl /guard:cf /O2 /GL /Gw` and linked with `/GUARD:CF /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT /CETCOMPAT /Brepro /DEPENDENTLOADFLAG:0x800 /LTCG /OPT:REF /OPT:ICF` — verified with `0` MSVC `/analyze` warnings and compact static TLS (`< 128 B`, `Thread Storage Directory` `40 B`).
+### 6. Build, Testing & Binary Security Hardening (`CMakeLists.txt`, `tests/`)
+- Compiled with MSVC `/W4 /GS /sdl /guard:cf /O2 /GL /Gw` and linked with `/GUARD:CF /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT /CETCOMPAT /Brepro /DEPENDENTLOADFLAG:0x800 /LTCG /OPT:REF /OPT:ICF` — verified with `0` MSVC `/analyze` warnings and compact static TLS (`< 128 B`, `Thread Storage Directory` `40 B`).
+- **Automated Verification (`v2.1.0`)**:
+  - `tests/test_cpu_unit.cpp` (`MAJESTIC_BUILD_TESTS=ON`, runs in CI via `ctest`): pure-CPU regression coverage for matrix/CRC32 math, CB table compaction, `441 km/h` + hitch rigid-body consensus, `32`-object capacity, adaptive camera cuts, Config v6 migration, and DXGI format rules.
+  - `tests/diag_d3d_debug_layer.cpp` (`MAJESTIC_BUILD_GPU_DIAG=OFF` by default): optional local D3D11 + D3D12 Standard Debug Layer & `ReportLiveDeviceObjects(DETAIL | IGNORE_INTERNAL)` harness exercising full `DLSS -> FSR 3.1 -> TAA -> Off -> DLSS` transitions, resizes, and SRV/RTV/DSV hazard isolation (`0` warnings, `0` errors, `0` COM leaks).
+  - Automatic 1-frame HDR-gated diagnostic & auto-learning probe (`dsv == nullptr`, HDR float input → half-res HDR trigger or full-res LDR UNORM composite across `PS t0..t15`) dynamically handles `Post FX = Normal`, `Shader Quality = Normal`, and custom `postfx.fxc` graphics packs, logs exact CRC32s to `ReShade.log`, and pauses camera jitter if no Post-FX pass exists (freed immediately on frame 1 on standard installs with zero overhead).

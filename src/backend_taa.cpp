@@ -191,6 +191,7 @@ static_assert(sizeof(MotionCB) == 208, "MotionCB must match HLSL MotionParams");
 struct alignas(16) ObjectsCB {
     MovingObjectGPU objects[CameraTracker::kMaxMovingObjectsGPU];
 };
+static_assert(sizeof(ObjectsCB) == 32u * sizeof(MovingObjectGPU), "ObjectsCB must match HLSL g_Objects[32]");
 
 struct alignas(16) TaaCB {
     float render_size[2];

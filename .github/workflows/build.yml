@@ -27,13 +27,17 @@ jobs:
         shell: cmd
         run: scripts\build_shaders.bat
 
-      - name: Configure CMake (Release x64, Public Build)
+      - name: Configure CMake (Release x64, Public Build + CTest)
         shell: pwsh
-        run: cmake -S . -B build -A x64 -DMAJESTIC_DEV_CAPTURE=OFF
+        run: cmake -S . -B build -A x64 -DMAJESTIC_DEV_CAPTURE=OFF -DMAJESTIC_BUILD_TESTS=ON -DMAJESTIC_BUILD_GPU_DIAG=OFF
 
-      - name: Build Release Majestic_Upscaler.addon64
+      - name: Build Release Majestic_Upscaler.addon64 & CPU Tests
         shell: pwsh
         run: cmake --build build --config Release --parallel
+
+      - name: Run Pure-CPU Unit Tests (CTest)
+        shell: pwsh
+        run: ctest --test-dir build -C Release --output-on-failure --verbose
 
       - name: Verify PE Hardening & Zero Forbidden Imports
         shell: pwsh

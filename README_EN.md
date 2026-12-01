@@ -7,7 +7,7 @@
 ### ReShade 6 Add-on: NVIDIA DLSS · AMD FSR 3.1 · Built-in TAA for GTA V Legacy (SP, FiveM, alt:V, Majestic RP)
 
 [![CI Build](https://img.shields.io/github/actions/workflow/status/dxrk666/Majestic-Upscaler/build.yml?branch=main&style=for-the-badge&label=CI%20Build)](https://github.com/dxrk666/Majestic-Upscaler/actions/workflows/build.yml)
-[![Version](https://img.shields.io/badge/release-v2.0.5-E81C5A?style=for-the-badge)](https://github.com/dxrk666/Majestic-Upscaler/releases/latest)
+[![Version](https://img.shields.io/badge/release-v2.1.0-E81C5A?style=for-the-badge)](https://github.com/dxrk666/Majestic-Upscaler/releases/latest)
 [![Platform](https://img.shields.io/badge/GTA%20V%20Legacy-D3D11%20x64-1D2230?style=for-the-badge)](https://github.com/dxrk666/Majestic-Upscaler)
 [![ReShade](https://img.shields.io/badge/ReShade-6.7.3%2B%20(Full%20Add--on)-1ACE86?style=for-the-badge)](https://reshade.me/)
 [![License](https://img.shields.io/badge/license-MIT-96A1B6?style=for-the-badge)](LICENSE)
@@ -48,10 +48,10 @@
 | **AMD FSR 3.1** | NVIDIA (GTX/RTX), AMD, Intel | `FSR\amd_fidelityfx_dx12.dll` *(system DX12)* | Native AA (`1:1`) & Upscaling (`< 1.0`) | Built-in D3D11→D3D12 interop sidecar, **Reactive Mask**, built-in RCAS |
 | **Built-in TAA** | Any D3D11 GPU | **None required** | Native AA (`1:1`) | HDR-safe Catmull-Rom, Karis YCoCg variance clipping, geometric depth disocclusion, Anti-Flicker |
 
-### Key Engineering Highlights (`v2.0.5`)
-- **3D Rigid-Body Consensus Motion Vectors** — Tracks fast-moving cars, motorcycles, spinning wheels, and pedestrians up to **440+ km/h** and across frame-time hitches without sub-mesh cross-matching ghosts.
+### Key Engineering Highlights (`v2.1.0`)
+- **3D Rigid-Body Consensus Motion Vectors (up to 32 Simultaneous Objects)** — Tracks up to **32** fast-moving cars, motorcycles, spinning wheels, and pedestrians simultaneously up to **440+ km/h** and across frame-time hitches without sub-mesh cross-matching ghosts.
 - **Bounded Scene-Adaptive Exposure (`AdaptiveExp`) + `Night-Only HDR LED Guard`** — Automatically disables `HDR LED Guard` in daylight, overcast, shade, and sunset (`t1.a >= 0.035`) for **0.000% pixel modification and zero daytime texture vibration**, while restoring 1:1 brightness on static and spinning LED wheel spokes in deep night (`23:00`) with `0.00%` highway ghosting.
-- **Full `5:4` / `4:3` / `21:9` & `Post FX: Normal` Support** — Accepts stretched aspect ratios cleanly while filtering out square auxiliary passes, and provides a zero-overhead Composite-stage fallback when GTA V's half-res Post-FX pass is skipped.
+- **Full `5:4` / `4:3` / `3:2` / `21:9`, `Post FX / Shader Quality: Normal` & Automatic HDR→LDR Composite Discovery** — Accepts stretched aspect ratios cleanly, dynamically learns `Post FX: Normal` / `Shader Quality: Normal` / custom `postfx.fxc` composite passes via strict HDR-float → LDR-UNORM probing, logs exact CRC32s to `ReShade.log`, and pauses jitter automatically if no Post-FX pass is detected.
 - **True Frame Scaling Upscaling (`< 1.0`)** — Intercepts composite targets and delivers upscaled output at full monitor resolution with **Live Anisotropic Texture LOD Bias** (no restart needed).
 - **Web UI / CEF Device Gate** — Binds strictly to GTA V's native `grcWindow` D3D11 swapchain, ignoring Majestic RP CEF, FiveM NUI, and external overlays.
 - **Majestic Studio UI (EN / RU)** — Built-in ReShade overlay (`Home`), 4 quick profiles (`Quality`, `Balanced`, `Night & Rain`, `Max FPS`), live FPS / GPU ms / VRAM telemetry, 6 buffer debug views, `F9` toggle hotkey.
@@ -65,9 +65,9 @@
 - **Singleplayer / FiveM / alt:V:** Download **ReShade 6.7.3+ with full add-on support** from [reshade.me](https://reshade.me/) and install it for **DirectX 10/11/12**. *(Standard ReShade without add-on support blocks `.addon64` files.)*
 
 ### Step 2 — Choose a Release Package
-Go to [**Releases → v2.0.5**](https://github.com/dxrk666/Majestic-Upscaler/releases/latest):
-- **`Majestic_Upscaler_v2.0.5_Full_Pack.zip`** — Complete ready-to-use pack (`Majestic_Upscaler.addon64` + `DLSS` + `FSR 3.1`).
-- **`Majestic_Upscaler_v2.0.5_Clean_NoProprietaryDLLs.zip`** — Strictly clean archive **without proprietary NVIDIA/AMD DLLs** (MIT-licensed `Majestic_Upscaler.addon64` only; ideal for launcher moderation, TAA-only setups, or bringing your own official `nvngx_dlss.dll` — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+Go to [**Releases → v2.1.0**](https://github.com/dxrk666/Majestic-Upscaler/releases/latest):
+- **`Majestic_Upscaler_v2.1.0_Full_Pack.zip`** — Complete ready-to-use pack (`Majestic_Upscaler.addon64` + `DLSS` + `FSR 3.1`).
+- **`Majestic_Upscaler_v2.1.0_Clean_NoProprietaryDLLs.zip`** — Strictly clean archive **without proprietary NVIDIA/AMD DLLs** (MIT-licensed `Majestic_Upscaler.addon64` only; ideal for launcher moderation, TAA-only setups, or bringing your own official `nvngx_dlss.dll` — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 - **`Majestic_Upscaler.addon64`** + **`SHA256SUMS.txt`** — Standalone binary & SHA-256 verification checksums.
 
 ### Step 3 — Extract Next to ReShade (`dxgi.dll`)
@@ -79,7 +79,7 @@ Expected folder layout:
 ```text
 <graphics_or_game_dir>\
 ├── dxgi.dll                          (ReShade 6 Full Add-on)
-├── Majestic_Upscaler.addon64         (v2.0.5 add-on)
+├── Majestic_Upscaler.addon64         (v2.1.0 add-on)
 ├── DLSS\
 │   └── nvngx_dlss.dll                (optional, NVIDIA RTX DLSS / DLAA)
 └── FSR\
@@ -92,6 +92,8 @@ In **Settings → Graphics**:
 - **FXAA:** `Off`
 - **MSAA:** `Off` *(required — temporal upscaling pauses automatically while MSAA is enabled)*
 - **NVIDIA TXAA:** `Off`
+- **Post FX:** `High` or higher *(recommended for full HDR bloom/exposure pipeline; `Normal` is supported via automatic HDR→LDR composite discovery in `v2.1.0`)*
+- **Shader Quality:** `High` or higher *(recommended)*
 - **Anisotropic Filtering:** `x16`
 
 In **Settings → Advanced Graphics → Frame Scaling Mode**:
@@ -137,9 +139,15 @@ cd Majestic-Upscaler
 # (Optional) recompile all 9 HLSL SM 5.0 shaders:
 scripts\build_shaders.bat
 
-# Build public Release x64 binary:
-cmake -S . -B build -DMAJESTIC_DEV_CAPTURE=OFF
+# Build public Release x64 binary + pure-CPU CTest unit suite:
+cmake -S . -B build -DMAJESTIC_DEV_CAPTURE=OFF -DMAJESTIC_BUILD_TESTS=ON
 cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+
+# (Optional, local GPU with Windows Graphics Tools) D3D11/D3D12 Debug Layer runner:
+cmake -S . -B build -DMAJESTIC_BUILD_GPU_DIAG=ON
+cmake --build build --config Release --target majestic_d3d_debug_layer
+.\build\Release\majestic_d3d_debug_layer.exe --dll-dir .
 ```
 
 Output binary: `build\Release\Majestic_Upscaler.addon64`.
