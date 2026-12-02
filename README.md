@@ -12,13 +12,25 @@
 [![ReShade](https://img.shields.io/badge/ReShade-6.7.3%2B%20(Full%20Add--on)-1ACE86?style=for-the-badge)](https://reshade.me/)
 [![License](https://img.shields.io/badge/license-MIT-96A1B6?style=for-the-badge)](LICENSE)
 
-[**Скачать релиз (Releases)**](https://github.com/dxrk666/Majestic-Upscaler/releases/latest) · [**Гайд установки (Majestic RP)**](docs/INSTALL_MAJESTIC_RU.md) · [**Безопасность**](SECURITY.md) · [**Лицензии 3rd-party**](THIRD_PARTY_NOTICES.md) · [**Архитектура**](docs/ARCHITECTURE.md) · [**Changelog**](docs/CHANGELOG.md)
+[**Скачать релиз (Releases)**](https://github.com/dxrk666/Majestic-Upscaler/releases/latest) · [**YouTube Демо**](https://youtu.be/5dgGDXqpjSA) · [**Гайд установки (Majestic RP)**](docs/INSTALL_MAJESTIC_RU.md) · [**Безопасность**](SECURITY.md) · [**Лицензии 3rd-party**](THIRD_PARTY_NOTICES.md) · [**Архитектура**](docs/ARCHITECTURE.md) · [**Changelog**](docs/CHANGELOG.md)
 
 </div>
 
 ---
 
 **Majestic Upscaler** добавляет в **GTA V Legacy (DirectX 11)** полноценное временное сглаживание и апскейлинг — **NVIDIA DLSS (DLAA / Upscaling)**, **AMD FSR 3.1** и встроенный **TAA** — без мыла, без шлейфов за машинами на **350–440+ км/ч**, с сохранением **1:1 яркости LED-дисков и неона** ночью, с автоотключением защиты LED днём *(0% вибрации текстур)*, с поддержкой **растянутых форматов `5:4` / `4:3` / `21:9`**, **`Post FX: Стандарт`** и полной совместимостью с **Majestic RP** (CEF / Web UI) и графическими модами (**Vanilla, Redux, NVE, QuantV**).
+
+---
+
+## Демонстрация (YouTube)
+
+<div align="center">
+
+[![Majestic Upscaler — YouTube Демо](https://img.youtube.com/vi/5dgGDXqpjSA/maxresdefault.jpg)](https://youtu.be/5dgGDXqpjSA)
+
+*Нажмите на превью, чтобы открыть официальный 1080p60 шоукейс на YouTube: [youtu.be/5dgGDXqpjSA](https://youtu.be/5dgGDXqpjSA)*
+
+</div>
 
 ---
 

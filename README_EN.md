@@ -12,13 +12,25 @@
 [![ReShade](https://img.shields.io/badge/ReShade-6.7.3%2B%20(Full%20Add--on)-1ACE86?style=for-the-badge)](https://reshade.me/)
 [![License](https://img.shields.io/badge/license-MIT-96A1B6?style=for-the-badge)](LICENSE)
 
-[**Download Release**](https://github.com/dxrk666/Majestic-Upscaler/releases/latest) · [**Security Policy**](SECURITY.md) · [**Third-Party Notices**](THIRD_PARTY_NOTICES.md) · [**Architecture**](docs/ARCHITECTURE.md) · [**Changelog**](docs/CHANGELOG.md) · [**Russian Install Guide**](docs/INSTALL_MAJESTIC_RU.md)
+[**Download Release**](https://github.com/dxrk666/Majestic-Upscaler/releases/latest) · [**YouTube Showcase**](https://youtu.be/5dgGDXqpjSA) · [**Security Policy**](SECURITY.md) · [**Third-Party Notices**](THIRD_PARTY_NOTICES.md) · [**Architecture**](docs/ARCHITECTURE.md) · [**Changelog**](docs/CHANGELOG.md) · [**Russian Install Guide**](docs/INSTALL_MAJESTIC_RU.md)
 
 </div>
 
 ---
 
 **Majestic Upscaler** brings modern AAA-grade temporal anti-aliasing and upscaling to **GTA V Legacy (DirectX 11)** — **NVIDIA DLSS (DLAA / Upscaling)**, **AMD FSR 3.1**, and a zero-dependency **Built-in TAA** — engineered for ghost-free driving at **350–440+ km/h**, **1:1 night LED wheel brightness** with automatic daylight shutoff *(0% daytime texture shimmer)*, full **stretched `5:4` / `4:3` / `21:9`** and **`Post FX: Normal`** support, and clean compatibility with **Singleplayer, FiveM, alt:V, Majestic RP**, and graphics mods (**Vanilla, Redux, NVE, QuantV**).
+
+---
+
+## Video Showcase
+
+<div align="center">
+
+[![Majestic Upscaler — YouTube Showcase](https://img.youtube.com/vi/5dgGDXqpjSA/maxresdefault.jpg)](https://youtu.be/5dgGDXqpjSA)
+
+*Click the preview above to watch the official 1080p60 showcase on YouTube: [youtu.be/5dgGDXqpjSA](https://youtu.be/5dgGDXqpjSA)*
+
+</div>
 
 ---
 
