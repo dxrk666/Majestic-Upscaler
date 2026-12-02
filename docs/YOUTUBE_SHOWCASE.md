@@ -1,6 +1,6 @@
 # Majestic Upscaler — YouTube Showcase Guide & Descriptions
 
-Документация для демонстрационного видеоролика **Majestic Upscaler** (`out/demo/Majestic_Upscaler_Showcase.mp4`) в фирменном стиле **Majestic Studio** (`1920×1080`, `60 fps`, `44.0 с`, H.264 + AAC `192 kbps`, `-17 LUFS / -2.0 dBTP`).
+Документация для демонстрационного видеоролика **Majestic Upscaler** (`out/demo/Majestic_Upscaler_Showcase.mp4`) в фирменном стиле **Majestic Studio** (`1920×1080`, `60 fps`, `41.0 с`, H.264 + AAC `192 kbps`, `-16 LUFS / -1.5 dBTP`).
 
 ---
 
@@ -26,10 +26,13 @@ Majestic Upscaler — независимый open-source ReShade 6 D3D11 адд�
 
 Таймкоды:
 0:00 — Интро: Majestic Upscaler v2.1.0 для GTA V Legacy и Majestic RP
-0:07 — Под капотом: реальные буферы D3D11 (HDR Color, Depth, Motion Vectors → Output) и режимы DLSS / DLAA / FSR 3.1 / TAA
-0:15 — Реальные кадры из игры: шторка «До / После» и 2.8x лупа деталей (DLAA и DLSS Upscaling в движении)
+0:06 — Под капотом: реальные буферы D3D11 (HDR Color, Depth, Motion Vectors → Output) и режимы DLSS / DLAA / FSR 3.1 / TAA
+0:15 — Реальные кадры из игры: шторка «До / После» и 2.8x лупа деталей (DLAA на парковке и DLSS Upscaling на трассе)
 0:27 — Безопасность, ReShade 6 Add-on API, открытый исходный код и совместимость с Majestic Doctor
-0:36 — Ссылки на GitHub и дисклеймер
+0:35 — Ссылки на GitHub и дисклеймер
+
+🎵 Музыка:
+'Meanwhile' by Scott Buckley — released under CC-BY 4.0. www.scottbuckley.com.au
 
 ---
 Дисклеймер:
@@ -61,10 +64,13 @@ Majestic Upscaler is an independent open-source ReShade 6 D3D11 add-on for GTA V
 
 Chapters:
 0:00 — Intro: Majestic Upscaler v2.1.0 for GTA V Legacy & Majestic RP
-0:07 — Under the Hood: real D3D11 buffers (HDR Color, Depth, Motion Vectors → Output) & DLSS / DLAA / FSR 3.1 / TAA
+0:06 — Under the Hood: real D3D11 buffers (HDR Color, Depth, Motion Vectors → Output) & DLSS / DLAA / FSR 3.1 / TAA
 0:15 — Real In-Game Captures: Before / After swipe & 2.8x detail loupe (DLAA & high-speed DLSS Upscaling)
 0:27 — Security, ReShade 6 Add-on API, open source & Majestic Doctor compatibility
-0:36 — GitHub links & Disclaimer
+0:35 — GitHub links & Disclaimer
+
+🎵 Music:
+'Meanwhile' by Scott Buckley — released under CC-BY 4.0. www.scottbuckley.com.au
 
 ---
 Disclaimer:
@@ -81,26 +87,22 @@ The project operates strictly at the visual rendering level via the official ReS
   ```powershell
   pip install pillow numpy
   ```
-- **FFmpeg** (в `PATH` или установленный через `winget install Gyan.FFmpeg` — скрипт автоматически находит `ffmpeg.exe`).
+- **FFmpeg + FFprobe** (в `PATH` или установленный через `winget install Gyan.FFmpeg` — скрипт автоматически находит `ffmpeg.exe` и `ffprobe.exe`).
 - Шрифты Windows **Segoe UI** (`segoeui.ttf`, `seguisb.ttf`, `segoeuib.ttf`, `seguibl.ttf` из `C:\Windows\Fonts`).
 
-### Базовая сборка / Standard Build
-Скрипт [scripts/build_showcase_video.py](../scripts/build_showcase_video.py) автоматически читает версию из `CMakeLists.txt`, находит реальные дампы буферов рендера `MJFR` (`captures/` или `../captures/`, при отсутствии — использует резервные материалы из `docs/assets/`), рендерит 1080p60 видео и сводит звук в два прохода (`loudnorm` до `-17 LUFS` / `-2.0 dBTP`):
+### Саундтрек / Soundtrack (`custom_bgm` или CC-BY 4.0 ambient)
+Скрипт **не использует** синтезированный звук и требует реальный стерео аудиофайл (проверяется через `ffprobe`):
+1. **Приоритет 1 (ваш трек):** положите файл `out/demo/custom_bgm.mp3` или `out/demo/custom_bgm.wav`.
+2. **Приоритет 2 (трек по умолчанию):** `out/demo/bgm_scott_buckley_meanwhile.mp3` — [*'Meanwhile'* by Scott Buckley](https://www.scottbuckley.com.au/library/meanwhile/) (`CC-BY 4.0`, вырезается мелодичный фрагмент `13.0–54.0 с`).
 
+При сведении применяются плавные `fade in 1.5 с` / `fade out 2.5 с` и двухпроходный `loudnorm` до **`-16.0 LUFS`** (`TP -1.5 dBTP`).
+
+### Запуск сборки / Build Command
 ```powershell
 python scripts/build_showcase_video.py
 ```
 
 Готовый файл сохраняется в `out/demo/Majestic_Upscaler_Showcase.mp4` (папка `out/` исключена из git через `.gitignore`).
-
-### Свой саундтрек / Custom Soundtrack (`custom_bgm`)
-По умолчанию скрипт синтезирует мягкий тёплый dark-tech ambient (48 kHz stereo, аккордовые пэды + low-pass 1450–2100 Hz + sub-pad, `fade in` 1.5 с, `fade out` 2.5 с, `-17 LUFS`).
-
-Чтобы использовать собственный трек без правки кода, просто положите файл по одному из путей:
-- `out/demo/custom_bgm.mp3`
-- `out/demo/custom_bgm.wav`
-
-Скрипт автоматически подхватит пользовательский трек, подгонит длительность (зациклит при необходимости), применит плавные `fade in 1.5s` / `fade out 2.5s` и нормализует громкость до `-17 LUFS` (`TP <= -2.0 dB`).
 
 ### Дополнительные флаги CLI
 ```powershell
@@ -108,9 +110,10 @@ python scripts/build_showcase_video.py `
   --captures-dir "C:\path\to\captures" `
   --out "out\demo\Majestic_Upscaler_Showcase.mp4" `
   --ffmpeg "C:\path\to\ffmpeg.exe" `
+  --bgm-start 13.0 `
   --preview-dir "out\demo\preview_keyframes"
 ```
 
 ### Технические параметры выходного файла
-- **Видео:** `1920×1080`, `60 fps`, `44.0 с`, H.264 (`libx264`, High@4.2, CRF 17, `yuv420p`, BT.709, `+faststart`)
-- **Аудио:** AAC `192 kbps`, `48 kHz`, stereo, `-17.0 LUFS`, True Peak `≤ -2.0 dBTP`
+- **Видео:** `1920×1080`, `60 fps`, `41.0 с`, H.264 (`libx264`, High@4.2, CRF 17, `yuv420p`, BT.709, `+faststart`)
+- **Аудио:** AAC `192 kbps`, `48 kHz`, stereo, `-16.0 LUFS`, True Peak `≤ -1.5 dBTP`
