@@ -13,7 +13,7 @@ flowchart LR
     C --> D["motion_vectors.hlsl<br/>Camera + 3D Rigid-Body MVs<br/>+ Reactive + Disocclusion"]
     D --> E1["NVIDIA DLSS<br/>(D3D11 NGX + AdaptiveExp)"]
     D --> E2["AMD FSR 3.1<br/>(D3D12 Shared-Handle Sidecar)"]
-    D --> E3["Reference TAA<br/>(Catmull-Rom + Karis YCoCg)"]
+    D --> E3["TAA<br/>(Catmull-Rom + Karis YCoCg)"]
     E1 --> F["rcas_sharpen.hlsl<br/>HDR RCAS + Exposure-Normalized<br/>Two-Regime HDR LED Guard"]
     E3 --> F
     E2 --> G["Delivery Back to GTA V"]
@@ -39,7 +39,7 @@ Majestic RP and RageMP spawn multiple secondary D3D11 devices for CEF (Chromium 
 - Reconstructs double-precision unjittered camera reprojection (`CurInvVP * PrevVP`) for static geometry in GTA V's reversed-Z depth buffer (`near = 1.0`, `far = 0.0`).
 - Evaluates up to 32 GPU-uploaded 3D oriented bounding boxes (`MovingObjectGPU`, `CB1[288]`) per pixel for moving vehicles and peds.
 - Captures pre-alpha opaque depth (`on_copy_resource`) before translucent glass draws to keep vehicle interiors and windshields crisp.
-- Generates an `R8_UNORM` reactive mask (glass depth delta, high-HDR emissives, high-contrast speculars) shared by FSR 3.1 and Reference TAA.
+- Generates an `R8_UNORM` reactive mask (glass depth delta, high-HDR emissives, high-contrast speculars) shared by FSR 3.1 and built-in TAA.
 
 ### 4. Bounded Scene-Adaptive Exposure (`shaders/exposure_copy.hlsl`) & HDR LED Guard (`shaders/rcas_sharpen.hlsl`)
 Deep-night GTA V (`22:00–04:00`) presents an extreme HDR dynamic range challenge for neural upscalers:

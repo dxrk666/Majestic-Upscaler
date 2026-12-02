@@ -151,3 +151,10 @@ cmake --build build --config Release --target majestic_d3d_debug_layer
 ```
 
 Output binary: `build\Release\Majestic_Upscaler.addon64`.
+
+---
+
+## Disclaimer
+
+> **Disclaimer:** **Majestic Upscaler** is an independent, non-commercial community project. This add-on is **not an official product** and is not affiliated with, endorsed by, or associated with **Majestic RP**, **Rockstar Games**, **Take-Two Interactive**, **alt:V**, **ReShade (crosire)**, **NVIDIA**, or **AMD**. All product names, technologies (`DLSS`, `FSR`), logos, and trademarks are the property of their respective owners.
+> The project operates strictly at the visual rendering level via the official **ReShade 6 Add-on API (DirectX 11)**, does not modify game files or provide any gameplay advantage, and is provided **"AS IS"** under the MIT License without warranties of any kind. Third-party binaries (`NVIDIA DLSS` / `AMD FSR`) are subject to their respective vendors' license terms. Use on third-party servers is at the user's own discretion and risk.
